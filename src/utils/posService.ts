@@ -231,26 +231,104 @@ export const savePosDamageItem = async (payload: {
     item_name: string;
     quantity: number;
     description: string;
+    image?: {uri: string; fileCopyUri?: string | null; name?: string; type?: string} | null;
 }) => {
-    const res = await axiosConfig.post('?action=mobile-pos-save-damage', payload);
-    return res.data; // { result, message, damage_id }
+    let requestPayload: any = payload;
+    let requestConfig: any = undefined;
+    if (payload.image?.uri) {
+        const formData = new FormData();
+        Object.entries(payload).forEach(([key, value]) => {
+            if (key !== 'image' && value !== undefined && value !== null) {
+                formData.append(key, String(value));
+            }
+        });
+        formData.append('damage_image', {
+            uri: payload.image.fileCopyUri || payload.image.uri,
+            name: payload.image.name || `damage-${Date.now()}.jpg`,
+            type: payload.image.type || 'image/jpeg',
+        } as any);
+        requestPayload = formData;
+        // Override the JSON default for this request so PHP parses the
+        // multipart fields and uploaded picture together. React Native/Axios
+        // adds the multipart boundary automatically.
+        requestConfig = {
+            timeout: 60000,
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'multipart/form-data',
+            },
+        };
+    }
+    const res = requestConfig
+        ? await axiosConfig.post(
+              '?action=mobile-pos-save-damage',
+              requestPayload,
+              requestConfig,
+          )
+        : await axiosConfig.post('?action=mobile-pos-save-damage', requestPayload);
+    return Array.isArray(res.data) ? res.data[0] : res.data; // { result, message, damage_id }
+};
+
+export const fetchPosDamageHistory = async (branchId: number) => {
+    const res = await axiosConfig.get(
+        `?action=mobile-pos-damage-history&branch_id=${branchId}`,
+    );
+    if (Array.isArray(res.data) && res.data.length === 0) {
+        // Older deployments do not have the history action yet.
+        return [];
+    }
+    const data = Array.isArray(res.data) ? res.data[0] : res.data;
+    if (!data?.result || !Array.isArray(data.items)) {
+        throw new Error(data?.message || 'Unable to load damage history.');
+    }
+    return data.items;
 };
 
 export const deletePosDamageItem = async (payload: {
     damage_id: number;
 }) => {
     const res = await axiosConfig.post('?action=mobile-pos-delete-damage', payload);
-    return res.data; // { result, message }
+    return Array.isArray(res.data) ? res.data[0] : res.data; // { result, message }
+};
+
+export const approvePosDamageItem = async (payload: {
+    damage_id: number;
+}) => {
+    const res = await axiosConfig.post('?action=mobile-pos-approve-damage', payload);
+    return Array.isArray(res.data) ? res.data[0] : res.data; // { result, message }
 };
 
 export const savePosOwnerRequisition = async (payload: {
     item_name: string;
     quantity: number;
+    total_amount: number;
     branch_id: number;
     description: string;
 }) => {
     const res = await axiosConfig.post('?action=mobile-pos-save-owner-requisition', payload);
     return res.data; // { result, message, requisition_id }
+};
+
+export const fetchPosOwnerRequisitions = async (
+    branchId: number,
+    pendingPaymentIds: string[] = [],
+) => {
+    const query = branchId > 0
+        ? `?action=mobile-pos-owner-requisitions&branch_id=${branchId}`
+        : '?action=mobile-pos-owner-requisitions';
+    const pendingQuery = pendingPaymentIds.length
+        ? `&pending_payment_ids=${encodeURIComponent(JSON.stringify(pendingPaymentIds))}`
+        : '';
+    const res = await axiosConfig.get(`${query}${pendingQuery}`);
+    if (!res.data?.result || !Array.isArray(res.data?.items)) {
+        throw new Error(res.data?.message || 'Unable to load requisitions from server.');
+    }
+    return {
+        items: res.data.items,
+        appliedPaymentIds: Array.isArray(res.data.applied_payment_ids)
+            ? res.data.applied_payment_ids.map(String)
+            : [],
+    };
 };
 
 export const deletePosOwnerRequisition = async (payload: {
@@ -270,7 +348,8 @@ export const updatePosOwnerRequisitionStatus = async (payload: {
 
 export const updatePosOwnerRequisitionPayment = async (payload: {
     requisition_id: number;
-    amount_paid: number;
+    payment_id: string;
+    payment_amount: number;
 }) => {
     const res = await axiosConfig.post(
         '?action=mobile-pos-update-owner-requisition-payment',

@@ -345,6 +345,27 @@ export interface QuotationPricingEntry {
     pricePerSqFt: number;
 }
 
+const FIXED_BLACK_ALUMINUM_48_IN_PRICES: Partial<Record<GlassColor, number>> = {
+    'Clear Glass': 4500,
+    'Bronze Glass': 4800,
+    'Dark Gray Glass': 5300,
+    'Reflective Blue': 5500,
+    'Reflective Green': 5500,
+    'Reflective Bronze': 5500,
+    'Reflective Dark Gray': 6400,
+    'Reflective Gold': 7200,
+};
+
+/** Return the fixed per-square-foot rate for a 48 × 48 inch reference panel. */
+export const getFixedBlackAluminumPricePerSqFt = (
+    glassColor?: string,
+    aluminumProfile?: string,
+): number | undefined => {
+    if (aluminumProfile !== 'Black' || !glassColor) return undefined;
+    const referencePrice = FIXED_BLACK_ALUMINUM_48_IN_PRICES[glassColor as GlassColor];
+    return referencePrice === undefined ? undefined : referencePrice / 16;
+};
+
 export interface CombinedQuotationPriceOptions {
     width: number;
     height: number;
@@ -354,6 +375,7 @@ export interface CombinedQuotationPriceOptions {
     thickness: number;
     aluminumProfile?: string;
     pricing: QuotationPricingEntry[];
+    pricePerSqFtOverride?: number;
 }
 
 export interface CombinedQuotationPrice {
@@ -362,6 +384,43 @@ export interface CombinedQuotationPrice {
     materialCost: number;
     pricingEntry: QuotationPricingEntry;
 }
+
+export interface SquareFootAluminumPriceOptions {
+    width: number;
+    height: number;
+    unit: QuotationDimensions['unit'];
+    panelCount: number;
+    pricePerSqFt: number;
+}
+
+export interface SquareFootAluminumPrice {
+    areaSqFt: number;
+    pricePerSqFt: number;
+    materialCost: number;
+}
+
+export const calculateSquareFootAluminumPrice = ({
+    width,
+    height,
+    unit,
+    panelCount,
+    pricePerSqFt,
+}: SquareFootAluminumPriceOptions): SquareFootAluminumPrice => {
+    const safePanels = Number(panelCount);
+    const safeRate = Number(pricePerSqFt);
+    if (!Number.isFinite(safePanels) || safePanels <= 0) {
+        throw new Error('Panel count must be greater than zero.');
+    }
+    if (!Number.isFinite(safeRate) || safeRate <= 0) {
+        throw new Error('A valid aluminum price per square foot is required.');
+    }
+    const areaSqFt = convertToSquareFeet(Number(width), Number(height), unit);
+    return {
+        areaSqFt,
+        pricePerSqFt: safeRate,
+        materialCost: areaSqFt * safeRate * safePanels,
+    };
+};
 
 const normalizeNumber = (value: number): string => Number(value).toFixed(4);
 
@@ -392,6 +451,7 @@ export const calculateCombinedQuotationPrice = ({
     thickness,
     aluminumProfile,
     pricing,
+    pricePerSqFtOverride,
 }: CombinedQuotationPriceOptions): CombinedQuotationPrice => {
     if (![5, 6].includes(Number(thickness))) {
         throw new Error('Only 5mm and 6mm glass are supported.');
@@ -408,6 +468,10 @@ export const calculateCombinedQuotationPrice = ({
     }
     if (!Number.isFinite(safePanels) || safePanels <= 0) {
         throw new Error('Panel count must be greater than zero.');
+    }
+    if (pricePerSqFtOverride !== undefined &&
+        (!Number.isFinite(Number(pricePerSqFtOverride)) || Number(pricePerSqFtOverride) <= 0)) {
+        throw new Error('A valid price per square foot is required.');
     }
 
     // Thickness remains a separate customer selection, but both 5mm and 6mm
@@ -455,7 +519,20 @@ export const calculateCombinedQuotationPrice = ({
         item.aluminumProfile === (aluminumProfile || '')
     );
 
-    const selectedEntry = referenceEntry;
+    const fixedPricePerSqFt = getFixedBlackAluminumPricePerSqFt(glassColor, aluminumProfile);
+    const selectedEntry = fixedPricePerSqFt !== undefined
+        ? {
+            width: 48,
+            height: 48,
+            unit: 'IN' as const,
+            glassColor: glassColor as GlassColor,
+            thickness: Number(thickness) as GlassThickness,
+            aluminumProfile: 'Black' as const,
+            pricePerSqFt: pricePerSqFtOverride === undefined
+                ? fixedPricePerSqFt
+                : Number(pricePerSqFtOverride),
+        }
+        : referenceEntry;
     if (!selectedEntry || !Number.isFinite(Number(selectedEntry.pricePerSqFt)) || Number(selectedEntry.pricePerSqFt) <= 0) {
         throw new Error('No configured quotation price is available for this size and selection.');
     }

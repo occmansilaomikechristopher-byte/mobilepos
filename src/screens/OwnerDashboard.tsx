@@ -48,6 +48,8 @@ const OwnerDashboard = ({navigation}) => {
             let quotationTotal = 0;
             let approvedCollections = 0;
             let pendingCollections = 0;
+            let damageCount = 0;
+            let pendingDamage = 0;
 
             try {
                 // Fetch sales data
@@ -140,6 +142,20 @@ const OwnerDashboard = ({navigation}) => {
                 console.error('Error fetching quotations:', e);
             }
 
+            try {
+                // Fetch damage report data
+                const damageRes = await axiosConfig.get(
+                    '?action=owner-report-damage',
+                );
+                const damageData = damageRes.data;
+                if (damageData.success) {
+                    damageCount = damageData.count || 0;
+                    pendingDamage = damageData.pending || 0;
+                }
+            } catch (e) {
+                console.error('Error fetching damage reports:', e);
+            }
+
             // Update report cards with real data
             setReports([
                 {
@@ -167,6 +183,14 @@ const OwnerDashboard = ({navigation}) => {
                     value: inventoryCount.toString(),
                     description: 'Total Products',
                     color: '#3b82f6',
+                },
+                {
+                    id: 'damage',
+                    title: 'Damage Report',
+                    icon: 'alert-outline',
+                    value: damageCount.toString(),
+                    description: `${pendingDamage} pending reports`,
+                    color: '#ef4444',
                 },
                 {
                     id: 'attendance',

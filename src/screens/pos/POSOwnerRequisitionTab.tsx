@@ -1,5 +1,5 @@
 // @ts-nocheck
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
     View,
     StyleSheet,
@@ -11,11 +11,13 @@ import {
 } from 'react-native';
 import {Picker} from '@react-native-picker/picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {useFocusEffect} from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import {TextComponent} from '../../components';
 import {
     fetchPosProducts,
     savePosOwnerRequisition,
+    fetchPosOwnerRequisitions,
     deletePosOwnerRequisition,
     updatePosOwnerRequisitionStatus,
     updatePosOwnerRequisitionPayment,
@@ -34,11 +36,28 @@ const emptyForm = {
 };
 
 const formatDateTime = value => {
-    try {
-        return new Date(value).toLocaleString();
-    } catch {
+    if (!value) return '';
+
+    const rawValue = String(value).trim();
+    // MySQL returns `YYYY-MM-DD HH:mm:ss`, which Android does not
+    // consistently parse unless the separator is changed to `T`.
+    const normalizedValue = rawValue.includes('T')
+        ? rawValue
+        : rawValue.replace(' ', 'T');
+    const date = new Date(normalizedValue);
+
+    if (Number.isNaN(date.getTime())) {
         return '';
     }
+
+    return date.toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+    });
 };
 
 const formatPeso = value => `₱${Number(value || 0).toLocaleString('en-PH')}`;
@@ -62,11 +81,53 @@ const POSOwnerRequisitionTab = () => {
 
     const loadItems = async () => {
         try {
+            const branchId = Number(await AsyncStorage.getItem('branch_id')) || 0;
             const stored = await AsyncStorage.getItem(STORAGE_KEY);
-            setItems(stored ? JSON.parse(stored) : []);
+            const cachedItems = stored ? JSON.parse(stored) : [];
+            const pendingPaymentIds = Array.isArray(cachedItems)
+                ? cachedItems.map(item => item.pending_payment_id).filter(Boolean)
+                : [];
+            const {items: remoteItems, appliedPaymentIds} =
+                await fetchPosOwnerRequisitions(branchId, pendingPaymentIds);
+            const cachedByServerId = new Map(
+                cachedItems
+                    .filter(item => item.server_id)
+                    .map(item => [Number(item.server_id), item]),
+            );
+            const serverItems = remoteItems.map(item => {
+                const cached = cachedByServerId.get(Number(item.server_id || item.id));
+                const amountPaid = Number(item.amount_paid || 0);
+                const pendingApplied = cached?.pending_payment_id &&
+                    appliedPaymentIds.includes(cached.pending_payment_id);
+                return {
+                    ...cached,
+                    ...item,
+                    id: String(item.id),
+                    server_id: Number(item.server_id || item.id),
+                    amount_paid: amountPaid,
+                    total_amount: Number(item.total_amount || 0),
+                    total_price: Number(item.total_amount || 0),
+                    balance: Number(item.balance || 0),
+                    payment_remark: item.payment_remark || 'Pay later',
+                    pending_payment_id: pendingApplied ? null : cached?.pending_payment_id || null,
+                    pending_payment_amount: pendingApplied ? null : cached?.pending_payment_amount || null,
+                };
+            });
+            const unsyncedItems = cachedItems.filter(item => !item.server_id);
+            const refreshedItems = [...serverItems, ...unsyncedItems];
+            setItems(refreshedItems);
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(refreshedItems));
         } catch (error) {
-            console.error('Failed to load owner requisitions:', error);
-            setItems([]);
+            console.error('Failed to load owner requisitions from server:', error);
+            try {
+                const stored = await AsyncStorage.getItem(STORAGE_KEY);
+                const cachedItems = stored ? JSON.parse(stored) : [];
+                setItems(Array.isArray(cachedItems)
+                    ? cachedItems.filter(item => !item.server_id)
+                    : []);
+            } catch {
+                setItems([]);
+            }
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -113,10 +174,15 @@ const POSOwnerRequisitionTab = () => {
     };
 
     useEffect(() => {
-        loadItems();
         loadProducts();
         loadBranches();
     }, []);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadItems();
+        }, []),
+    );
 
     const persistItems = async nextItems => {
         setItems(nextItems);
@@ -130,7 +196,7 @@ const POSOwnerRequisitionTab = () => {
 
     const openPaymentModal = item => {
         setSelectedPaymentItem(item);
-        setPaymentAmount(String(item.amount_paid || ''));
+        setPaymentAmount(String(item.pending_payment_amount ?? item.balance ?? ''));
         setPaymentModalVisible(true);
     };
 
@@ -145,20 +211,55 @@ const POSOwnerRequisitionTab = () => {
             return;
         }
 
-        const amountPaid = Number(paymentAmount || 0);
-        if (!Number.isFinite(amountPaid) || amountPaid < 0) {
-            Alert.alert('Invalid payment', 'Please enter a valid amount paid.');
+        const paymentAmountValue = Number(paymentAmount || 0);
+        if (!Number.isFinite(paymentAmountValue) || paymentAmountValue <= 0) {
+            Alert.alert('Invalid payment', 'Enter a payment amount greater than zero.');
+            return;
+        }
+        if (paymentAmountValue > Number(selectedPaymentItem.balance || 0)) {
+            Alert.alert('Invalid payment', 'Payment cannot exceed the remaining balance.');
+            return;
+        }
+        if (selectedPaymentItem.pending_payment_id &&
+            Number(selectedPaymentItem.pending_payment_amount) !== paymentAmountValue) {
+            Alert.alert(
+                'Payment confirmation needed',
+                'Retry the same amount first so the previous payment cannot be duplicated.',
+            );
             return;
         }
 
         try {
             setSavingPayment(true);
+            const canRetryPendingPayment = selectedPaymentItem.pending_payment_id &&
+                Number(selectedPaymentItem.pending_payment_amount) === paymentAmountValue;
+            const paymentId = (canRetryPendingPayment && selectedPaymentItem.pending_payment_id) ||
+                `${selectedPaymentItem.server_id}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            const withPendingPaymentId = items.map(item => item.id === selectedPaymentItem.id
+                ? {
+                    ...item,
+                    pending_payment_id: paymentId,
+                    pending_payment_amount: paymentAmountValue,
+                }
+                : item);
+            await persistItems(withPendingPaymentId);
+            setSelectedPaymentItem({
+                ...selectedPaymentItem,
+                pending_payment_id: paymentId,
+                pending_payment_amount: paymentAmountValue,
+            });
             const result = await updatePosOwnerRequisitionPayment({
                 requisition_id: Number(selectedPaymentItem.server_id),
-                amount_paid: amountPaid,
+                payment_id: paymentId,
+                payment_amount: paymentAmountValue,
             });
 
             if (!result?.result) {
+                const clearedItems = withPendingPaymentId.map(item => item.id === selectedPaymentItem.id
+                    ? {...item, pending_payment_id: null, pending_payment_amount: null}
+                    : item);
+                await persistItems(clearedItems);
+                setSelectedPaymentItem({...selectedPaymentItem, pending_payment_id: null, pending_payment_amount: null});
                 Alert.alert(
                     'Payment failed',
                     result?.message || 'Unable to save payment.',
@@ -166,18 +267,16 @@ const POSOwnerRequisitionTab = () => {
                 return;
             }
 
-            const updatedItems = items.map(item => {
-                if (item.id !== selectedPaymentItem.id) return item;
-                const total = Number(item.total_price || item.unit_price * item.quantity || 0);
-                return {
+            const clearedPendingId = withPendingPaymentId.map(item => item.id === selectedPaymentItem.id
+                ? {
                     ...item,
-                    amount_paid: amountPaid,
-                    balance: amountPaid - total,
-                };
-            });
-
-            await persistItems(updatedItems);
-            Alert.alert('Payment saved', result.message || 'Payable report updated.');
+                    pending_payment_id: null,
+                    pending_payment_amount: null,
+                }
+                : item);
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(clearedPendingId));
+            await loadItems();
+            Alert.alert('Payment saved', result.message || 'Payment balance updated.');
             setPaymentModalVisible(false);
             setSelectedPaymentItem(null);
             setPaymentAmount('');
@@ -227,7 +326,9 @@ const POSOwnerRequisitionTab = () => {
             unit_price: unitPrice,
             amount_paid: 0,
             total_price: totalPrice,
-            balance: 0,
+            total_amount: totalPrice,
+            balance: totalPrice,
+            payment_remark: 'Pay later',
             branch_id: branchId,
             branch_name: branchName || 'All branches',
             description: description || 'No remarks provided',
@@ -242,6 +343,7 @@ const POSOwnerRequisitionTab = () => {
             const result = await savePosOwnerRequisition({
                 item_name: itemName,
                 quantity,
+                total_amount: totalPrice,
                 branch_id: branchId,
                 description: description || 'No remarks provided',
             });
@@ -429,30 +531,19 @@ const POSOwnerRequisitionTab = () => {
                                     </TextComponent>
                                 )}
                                 <TextComponent style={styles.itemMeta}>
-                                    Total: {formatPeso(item.total_price || item.unit_price * item.quantity)}
+                                    Total: {formatPeso(item.total_amount ?? item.total_price ?? item.unit_price * item.quantity)}
                                 </TextComponent>
                                 {item.amount_paid > 0 && (
                                     <TextComponent style={styles.itemMeta}>
                                         Amount Paid: {formatPeso(item.amount_paid)}
                                     </TextComponent>
                                 )}
-                                {typeof item.balance === 'number' && item.amount_paid !== undefined && (
+                                {item.amount_paid !== undefined && (
                                     <TextComponent style={styles.itemMeta}>
-                                        {item.balance >= 0
-                                            ? `Change: ${formatPeso(item.balance)}`
-                                            : `Balance: ${formatPeso(Math.abs(item.balance))}`}
+                                        Balance: {formatPeso(item.balance)}
                                     </TextComponent>
                                 )}
                             </View>
-                            <TouchableOpacity
-                                style={styles.deleteBtn}
-                                onPress={() => deleteItem(item.id)}>
-                                <MaterialCommunityIcons
-                                    name="trash-can-outline"
-                                    size={18}
-                                    color="#dc2626"
-                                />
-                            </TouchableOpacity>
                         </View>
 
                         <View style={styles.metaWrap}>
@@ -484,8 +575,14 @@ const POSOwnerRequisitionTab = () => {
                             Remarks
                         </TextComponent>
                         <TextComponent style={styles.reasonText}>
-                            {item.description}
+                            {item.payment_remark || 'Pay later'}
                         </TextComponent>
+                        {item.description && item.description !== item.payment_remark &&
+                            item.description !== 'No remarks provided' && (
+                                <TextComponent style={styles.reasonText}>
+                                    {item.description}
+                                </TextComponent>
+                            )}
 
                         <View style={styles.actionRow}>
                             <TouchableOpacity
@@ -507,25 +604,21 @@ const POSOwnerRequisitionTab = () => {
                                 </TextComponent>
                             </TouchableOpacity>
                             <TouchableOpacity
-                                style={[styles.actionBtn, styles.payBtn]}
-                                onPress={() => openPaymentModal(item)}>
+                                style={[
+                                    styles.actionBtn,
+                                    styles.payBtn,
+                                    Number(item.balance) <= 0 && styles.disabledBtn,
+                                ]}
+                                onPress={() => openPaymentModal(item)}
+                                disabled={Number(item.balance) <= 0}>
                                 <TextComponent style={styles.actionBtnText}>
-                                    Pay
-                                </TextComponent>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={[styles.actionBtn, styles.rejectBtn]}
-                                onPress={() =>
-                                    updateStatus(item.id, 'Rejected')
-                                }>
-                                <TextComponent style={styles.actionBtnText}>
-                                    Reject
+                                    {Number(item.balance) <= 0 ? 'Paid' : 'Pay'}
                                 </TextComponent>
                             </TouchableOpacity>
                         </View>
 
                         <TextComponent style={styles.dateText}>
-                            {formatDateTime(item.created_at)}
+                            Created: {formatDateTime(item.created_at)}
                         </TextComponent>
                     </View>
                 )}
@@ -735,9 +828,10 @@ const POSOwnerRequisitionTab = () => {
                             style={styles.input}
                         />
                         <TextComponent style={styles.summaryLabelSmall}>
-                            {Number(paymentAmount || 0) >= Number(selectedPaymentItem?.total_price || selectedPaymentItem?.unit_price * selectedPaymentItem?.quantity)
-                                ? `Change: ${formatPeso(Number(paymentAmount || 0) - Number(selectedPaymentItem?.total_price || selectedPaymentItem?.unit_price * selectedPaymentItem?.quantity))}`
-                                : `Balance: ${formatPeso(Number(selectedPaymentItem?.total_price || selectedPaymentItem?.unit_price * selectedPaymentItem?.quantity) - Number(paymentAmount || 0))}`}
+                            Balance after payment: {formatPeso(Math.max(
+                                0,
+                                Number(selectedPaymentItem?.balance || 0) - Number(paymentAmount || 0),
+                            ))}
                         </TextComponent>
                         <TouchableOpacity
                             style={[styles.saveBtn, savingPayment && styles.disabledBtn]}
@@ -900,17 +994,26 @@ const styles = StyleSheet.create({
         marginTop: 12,
     },
     reasonText: {fontSize: 13, color: '#334155', marginTop: 4, lineHeight: 18},
-    actionRow: {flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap'},
+    actionRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginTop: 12,
+        flexWrap: 'nowrap',
+    },
     actionBtn: {
-        paddingHorizontal: 12,
-        paddingVertical: 9,
+        flex: 1,
+        minHeight: 42,
+        paddingHorizontal: 4,
+        paddingVertical: 10,
         borderRadius: 14,
         backgroundColor: '#64748b',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     approveBtn: {backgroundColor: '#16a34a'},
     payBtn: {backgroundColor: '#0f766e'},
     rejectBtn: {backgroundColor: '#dc2626'},
-    actionBtnText: {color: '#ffffff', fontSize: 12, fontWeight: '700'},
+    actionBtnText: {color: '#ffffff', fontSize: 13, fontWeight: '800'},
     dateText: {marginTop: 10, fontSize: 11, color: '#94a3b8'},
     modalBackdrop: {
         flex: 1,

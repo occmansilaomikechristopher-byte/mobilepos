@@ -9,6 +9,8 @@ import {
     calculateQuotationEstimate,
     calculateCombinedQuotationPrice,
     createQuotationPricingKey,
+    calculateSquareFootAluminumPrice,
+    getFixedBlackAluminumPricePerSqFt,
 } from '../src/utils/quotationCalculator';
 
 describe('quotation calculator', () => {
@@ -35,8 +37,8 @@ describe('quotation calculator', () => {
             pricing,
         })).toMatchObject({
             areaSqFt: 16,
-            pricePerSqFt: 300,
-            materialCost: 9600,
+            pricePerSqFt: 281.25,
+            materialCost: 9000,
         });
     });
 
@@ -88,14 +90,14 @@ describe('quotation calculator', () => {
             panelCount: 1,
             glassColor: 'Clear Glass',
             thickness: 6,
-            aluminumProfile: 'Black',
+            aluminumProfile: 'White',
             pricing: [{
                 width: 48,
                 height: 48,
                 unit: 'IN',
                 glassColor: 'Clear Glass',
                 thickness: 5,
-                aluminumProfile: 'Black',
+                aluminumProfile: 'White',
                 pricePerSqFt: 300,
             }],
         })).toMatchObject({
@@ -103,6 +105,27 @@ describe('quotation calculator', () => {
             pricePerSqFt: 300,
             materialCost: 3000,
         });
+    });
+
+    it('prices aluminum profiles by square foot only', () => {
+        expect(calculateSquareFootAluminumPrice({
+            width: 48,
+            height: 48,
+            unit: 'IN',
+            panelCount: 2,
+            pricePerSqFt: 300,
+        })).toEqual({
+            areaSqFt: 16,
+            pricePerSqFt: 300,
+            materialCost: 9600,
+        });
+        expect(calculateSquareFootAluminumPrice({
+            width: 4,
+            height: 4,
+            unit: 'Ft',
+            panelCount: 1,
+            pricePerSqFt: 300,
+        }).areaSqFt).toBe(16);
     });
 
     it('selects the configured glass and profile combination', () => {
@@ -118,7 +141,7 @@ describe('quotation calculator', () => {
         }).materialCost).toBe(4800);
     });
 
-    it('calculates all supplied 48 by 48 Black Aluminum prices', () => {
+    it('locks supplied 48 by 48 Black Aluminum prices for both thicknesses', () => {
         const configuredPrices = [
             ['Clear Glass', 4500],
             ['Bronze Glass', 4800],
@@ -131,25 +154,63 @@ describe('quotation calculator', () => {
         ] as const;
 
         configuredPrices.forEach(([glassColor, expectedTotal]) => {
-            const rate = expectedTotal / 16;
-            expect(calculateCombinedQuotationPrice({
-                width: 48,
-                height: 48,
-                unit: 'IN',
-                panelCount: 1,
-                glassColor,
-                thickness: 6,
-                aluminumProfile: 'Black',
-                pricing: [{
+            [5, 6].forEach(thickness => {
+                expect(calculateCombinedQuotationPrice({
                     width: 48,
                     height: 48,
                     unit: 'IN',
+                    panelCount: 1,
                     glassColor,
-                    thickness: 6,
+                    thickness,
                     aluminumProfile: 'Black',
-                    pricePerSqFt: rate,
-                }],
-            }).materialCost).toBe(expectedTotal);
+                    pricing: [{
+                        width: 48,
+                        height: 48,
+                        unit: 'IN',
+                        glassColor,
+                        thickness: 5,
+                        aluminumProfile: 'Black',
+                        pricePerSqFt: 1,
+                    }],
+                }).materialCost).toBe(expectedTotal);
+            });
+        });
+
+        expect(getFixedBlackAluminumPricePerSqFt('Clear Glass', 'Black')).toBe(281.25);
+        expect(getFixedBlackAluminumPricePerSqFt('Clear Glass', 'White')).toBeUndefined();
+    });
+
+    it('scales locked Black Aluminum prices by area and panel count', () => {
+        expect(calculateCombinedQuotationPrice({
+            width: 24,
+            height: 48,
+            unit: 'IN',
+            panelCount: 2,
+            glassColor: 'Clear Glass',
+            thickness: 5,
+            aluminumProfile: 'Black',
+            pricing: [],
+        })).toMatchObject({
+            areaSqFt: 8,
+            pricePerSqFt: 281.25,
+            materialCost: 4500,
+        });
+    });
+
+    it('uses an entered rate instead of the Black Aluminum default', () => {
+        expect(calculateCombinedQuotationPrice({
+            width: 48,
+            height: 48,
+            unit: 'IN',
+            panelCount: 1,
+            glassColor: 'Clear Glass',
+            thickness: 6,
+            aluminumProfile: 'Black',
+            pricing: [],
+            pricePerSqFtOverride: 400,
+        })).toMatchObject({
+            pricePerSqFt: 400,
+            materialCost: 6400,
         });
     });
 

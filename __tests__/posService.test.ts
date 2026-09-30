@@ -1,5 +1,6 @@
 import axiosConfig from '../src/utils/axiosConfig';
 import {
+    fetchPosOwnerRequisitions,
     fetchPosProductCategories,
     fetchPosQuotationPricing,
     savePosDamageItem,
@@ -108,18 +109,44 @@ describe('POS damage service', () => {
 });
 
 describe('owner requisition payment service', () => {
-    it('submits the payment so the payable report can deduct it', async () => {
+    it('submits an incremental payment with an idempotency key', async () => {
         (axiosConfig.post as jest.Mock).mockResolvedValueOnce({
             data: {result: true, message: 'Payment saved successfully.'},
         });
 
-        const payload = {requisition_id: 24, amount_paid: 500};
+        const payload = {
+            requisition_id: 24,
+            payment_id: 'payment-24-attempt-1',
+            payment_amount: 500,
+        };
 
         await updatePosOwnerRequisitionPayment(payload);
 
         expect(axiosConfig.post).toHaveBeenCalledWith(
             '?action=mobile-pos-update-owner-requisition-payment',
             payload,
+        );
+    });
+
+    it('loads requisitions and payment balances from the server for the cashier branch', async () => {
+        const items = [{
+            id: 24,
+            server_id: 24,
+            total_amount: '5000.00',
+            amount_paid: '100.00',
+            balance: '4900.00',
+            payment_remark: 'Pay later',
+        }];
+        (axiosConfig.get as jest.Mock).mockResolvedValueOnce({
+            data: {result: true, items, applied_payment_ids: ['payment-24-attempt-1']},
+        });
+
+        await expect(fetchPosOwnerRequisitions(3, ['payment-24-attempt-1'])).resolves.toEqual({
+            items,
+            appliedPaymentIds: ['payment-24-attempt-1'],
+        });
+        expect(axiosConfig.get).toHaveBeenCalledWith(
+            '?action=mobile-pos-owner-requisitions&branch_id=3&pending_payment_ids=%5B%22payment-24-attempt-1%22%5D',
         );
     });
 });

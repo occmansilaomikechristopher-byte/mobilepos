@@ -1,7 +1,8 @@
 import React from 'react';
-import {View, Text, Button} from 'react-native';
+import {View, Text} from 'react-native';
 import {useTheme} from 'react-native-paper';
 import {HomeScreenNavigationProp} from '../AppNavigator';
+import {getTextColor} from '../utils/utilityFunctions';
 
 interface HomeScreenProps {
     navigation: HomeScreenNavigationProp;
@@ -9,12 +10,11 @@ interface HomeScreenProps {
 
 const HomeScreen: React.FC<HomeScreenProps> = ({navigation}) => {
     const theme = useTheme();
+    const textColor = getTextColor(theme.dark);
 
     const handleNavigateToDetails = () => {
         navigation.navigate('Details', {itemId: 123});
     };
-
-    const textColor = getTextColor(theme.dark);
 
     return (
         <View
@@ -25,7 +25,14 @@ const HomeScreen: React.FC<HomeScreenProps> = ({navigation}) => {
                 backgroundColor: theme.colors.background,
                 width: '100%',
             }}
-        />
+        >
+            <Text style={{color: textColor, fontSize: 24, fontWeight: '600'}}>
+                Home
+            </Text>
+            <Text style={{color: textColor, marginTop: 8}} onPress={handleNavigateToDetails}>
+                View details
+            </Text>
+        </View>
     );
 };
 

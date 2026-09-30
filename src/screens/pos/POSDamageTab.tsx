@@ -4,29 +4,52 @@ import {
     View,
     StyleSheet,
     FlatList,
+    Image,
     Modal,
     TextInput,
     TouchableOpacity,
     Alert,
 } from 'react-native';
 import {Picker} from '@react-native-picker/picker';
+import DocumentPicker from 'react-native-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import {TextComponent} from '../../components';
+import {API_URL} from '../../utils/constant';
 import {
     fetchPosProducts,
+    fetchPosDamageHistory,
     savePosDamageItem,
     deletePosDamageItem,
+    approvePosDamageItem,
 } from '../../utils/posService';
+import axiosConfig from '../../utils/axiosConfig';
 
 const STORAGE_KEY = 'pos_damage_items';
 
 const formatDateTime = value => {
-    try {
-        return new Date(value).toLocaleString();
-    } catch {
-        return '';
-    }
+    if (!value) return 'Date unavailable';
+
+    const rawValue = String(value);
+    // MySQL returns `YYYY-MM-DD HH:mm:ss`, which Android does not parse
+    // consistently unless the separator is converted to ISO format.
+    const normalizedValue = rawValue.includes(' ') && !rawValue.includes('T')
+        // Damage timestamps come from MySQL in UTC. The trailing Z lets
+        // Android convert them to the device's local timezone.
+        ? `${rawValue.replace(' ', 'T')}Z`
+        : rawValue;
+    const date = new Date(normalizedValue);
+
+    if (Number.isNaN(date.getTime())) return 'Date unavailable';
+
+    return date.toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+    });
 };
 
 const emptyForm = {
@@ -34,6 +57,7 @@ const emptyForm = {
     manual_item_name: '',
     quantity: '1',
     reason: '',
+    image: null,
 };
 
 const POSDamageTab = ({onStockChanged}) => {
@@ -46,15 +70,30 @@ const POSDamageTab = ({onStockChanged}) => {
     const [successMessage, setSuccessMessage] = useState('');
     const [deleteModalVisible, setDeleteModalVisible] = useState(false);
     const [deleteTargetId, setDeleteTargetId] = useState(null);
+    const [fixingId, setFixingId] = useState(null);
+    const [pictureModalVisible, setPictureModalVisible] = useState(false);
+    const [selectedPictureUri, setSelectedPictureUri] = useState(null);
     const [form, setForm] = useState(emptyForm);
 
     const loadItems = async () => {
         try {
-            const stored = await AsyncStorage.getItem(STORAGE_KEY);
-            setItems(stored ? JSON.parse(stored) : []);
+            const branchId = Number(await AsyncStorage.getItem('branch_id')) || 0;
+            const serverItems = await fetchPosDamageHistory(branchId);
+            const historyItems = serverItems.map(item => ({
+                ...item,
+                id: String(item.server_id),
+                reason: item.description || 'No reason provided',
+            }));
+            // The database is the source of truth. Never re-add local records
+            // that are missing from the server response.
+            setItems(historyItems);
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(historyItems));
         } catch (error) {
-            console.error('Failed to load damaged items:', error);
+            // A cached item cannot be treated as a database record when the
+            // server cannot confirm it, so do not display stale local damage.
+            console.error('Failed to load damage history:', error);
             setItems([]);
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([]));
         } finally {
             setLoading(false);
         }
@@ -87,6 +126,20 @@ const POSDamageTab = ({onStockChanged}) => {
         setModalVisible(true);
     };
 
+    const pickDamageImage = async () => {
+        try {
+            const file = await DocumentPicker.pickSingle({
+                type: [DocumentPicker.types.images],
+                copyTo: 'cachesDirectory',
+            });
+            setForm(prev => ({...prev, image: file}));
+        } catch (error) {
+            if (!DocumentPicker.isCancel(error)) {
+                Alert.alert('Picture unavailable', 'Unable to select a picture.');
+            }
+        }
+    };
+
     const saveItem = async () => {
         const selectedProductId =
             form.item_name === '__other__' ? 0 : Number(form.item_name);
@@ -114,21 +167,62 @@ const POSDamageTab = ({onStockChanged}) => {
             return;
         }
 
-        const newItem = {
-            id: Date.now().toString(),
-            server_id: null,
-            item_name: itemName,
-            quantity,
-            reason: reason || 'No reason provided',
-            created_at: new Date().toISOString(),
-        };
-
-        const nextItems = [newItem, ...items];
-        await persistItems(nextItems);
+        const normalizedItemName = itemName.toLowerCase();
+        const duplicateItem = items.find(item => {
+            const isFixed = ['Approved', 'Resolved'].includes(item.status);
+            const sameItem =
+                (selectedProductId > 0 && Number(item.product_id) === selectedProductId) ||
+                (selectedProductId <= 0 && String(item.item_name || '').trim().toLowerCase() === normalizedItemName);
+            return sameItem && !isFixed;
+        });
+        if (duplicateItem) {
+            Alert.alert(
+                'Damage item already exists',
+                'This item already has an active damage record. Add another one after the existing damage is fixed.',
+            );
+            return;
+        }
 
         try {
-            const branchId = Number(await AsyncStorage.getItem('branch_id')) || 0;
-            const cashierId = Number(await AsyncStorage.getItem('userid')) || 0;
+            let branchId = Number(await AsyncStorage.getItem('branch_id')) || 0;
+            const storedCashierId = await AsyncStorage.getItem('userid');
+            const fallbackCashierId = await AsyncStorage.getItem('user_id');
+            const cashierId = Number(storedCashierId || fallbackCashierId) || 0;
+
+            // Older sessions may have the branch name but not its numeric ID.
+            // Resolve the ID before submitting the damage record.
+            if (branchId <= 0) {
+                const storedBranchName = (
+                    (await AsyncStorage.getItem('branch_name')) ||
+                    (await AsyncStorage.getItem('site_name')) ||
+                    ''
+                ).trim().toLowerCase();
+                const storedBranchCode = (
+                    (await AsyncStorage.getItem('branch_code')) ||
+                    (await AsyncStorage.getItem('site_code')) ||
+                    ''
+                ).trim().toLowerCase();
+                if (storedBranchName || storedBranchCode) {
+                    const branchesResponse = await axiosConfig.get('?action=mobile-get-branches');
+                    const branchList = branchesResponse?.data?.data || branchesResponse?.data || [];
+                    const matchedBranch = branchList.find(branch =>
+                        (storedBranchName && String(branch.branch_name || '').trim().toLowerCase() === storedBranchName) ||
+                        (storedBranchCode && String(branch.branch_code || '').trim().toLowerCase() === storedBranchCode),
+                    );
+                    branchId = Number(matchedBranch?.id) || 0;
+                    if (branchId > 0) {
+                        await AsyncStorage.setItem('branch_id', String(branchId));
+                    }
+                }
+            }
+
+            if (cashierId <= 0) {
+                Alert.alert(
+                    'Sign-in required',
+                    'Your cashier session is missing. Please sign out and sign in again, then try saving the damage item.',
+                );
+                return;
+            }
             const result = await savePosDamageItem({
                 branch_id: branchId,
                 cashier_id: cashierId,
@@ -136,25 +230,30 @@ const POSDamageTab = ({onStockChanged}) => {
                 item_name: itemName,
                 quantity,
                 description: reason || 'No reason provided',
+                image: form.image,
             });
 
             if (result?.result) {
-                newItem.server_id = result.damage_id ?? null;
-                await persistItems([newItem, ...items]);
+                if (Number(result.branch_id) > 0) {
+                    await AsyncStorage.setItem('branch_id', String(result.branch_id));
+                }
+                // Reload the confirmed database row instead of keeping an
+                // optimistic local-only record in the Damage tab.
+                await loadItems();
                 onStockChanged?.();
                 setSuccessMessage(result.message || 'Damage item saved successfully.');
                 setSuccessModalVisible(true);
             } else {
                 Alert.alert(
-                    'Saved locally',
-                    `Damage item logged locally but failed to sync: ${result?.message || 'Unknown error'}`,
+                    'Damage item not saved',
+                    result?.message || 'Unable to save the damage item to the database.',
                 );
             }
         } catch (error) {
             console.error('Failed to push damaged item to server:', error);
             Alert.alert(
-                'Saved locally',
-                'Damage item logged locally but failed to sync to the server.',
+                'Damage item not saved',
+                'Unable to save the damage item to the database. Please try again.',
             );
         }
 
@@ -195,6 +294,52 @@ const POSDamageTab = ({onStockChanged}) => {
         setDeleteTargetId(null);
     };
 
+    const markAsFixed = async item => {
+        if (
+            fixingId === item.id ||
+            item.status === 'Approved' ||
+            item.status === 'Resolved'
+        ) {
+            return;
+        }
+
+        if (!item.server_id) {
+            const nextItems = items.map(currentItem =>
+                currentItem.id === item.id
+                    ? {...currentItem, status: 'Resolved', locally_fixed: true}
+                    : currentItem,
+            );
+            await persistItems(nextItems);
+            setSuccessMessage('Damage item marked as fixed on this device.');
+            setSuccessModalVisible(true);
+            return;
+        }
+
+        setFixingId(item.id);
+        try {
+            const response = await approvePosDamageItem({
+                damage_id: Number(item.server_id),
+            });
+            if (!response?.result) {
+                Alert.alert('Unable to update', response?.message || 'Unable to mark this item as fixed.');
+                return;
+            }
+
+            const nextItems = items.map(currentItem =>
+                currentItem.id === item.id
+                    ? {...currentItem, status: 'Approved'}
+                    : currentItem,
+            );
+            await persistItems(nextItems);
+            setSuccessMessage('Damage item marked as fixed.');
+            setSuccessModalVisible(true);
+        } catch (error) {
+            Alert.alert('Unable to update', 'Unable to mark this item as fixed.');
+        } finally {
+            setFixingId(null);
+        }
+    };
+
     const cancelDelete = () => {
         setDeleteModalVisible(false);
         setDeleteTargetId(null);
@@ -206,10 +351,38 @@ const POSDamageTab = ({onStockChanged}) => {
         setRefreshing(false);
     };
 
-    const totalQuantity = useMemo(
-        () => items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+    const damageCounts = useMemo(
+        () => ({
+            total: items.length,
+            pending: items.filter(item =>
+                !['Approved', 'Resolved'].includes(item.status),
+            ).length,
+            fixed: items.filter(item =>
+                ['Approved', 'Resolved'].includes(item.status),
+            ).length,
+        }),
         [items],
     );
+
+    const getImageUri = imagePath => {
+        if (!imagePath) return null;
+        if (
+            imagePath.startsWith('http://') ||
+            imagePath.startsWith('https://') ||
+            imagePath.startsWith('file://') ||
+            imagePath.startsWith('content://')
+        ) {
+            return imagePath;
+        }
+        return `${API_URL}${imagePath.replace(/^\/+/, '')}`;
+    };
+
+    const openPicturePreview = imagePath => {
+        const imageUri = getImageUri(imagePath);
+        if (!imageUri) return;
+        setSelectedPictureUri(imageUri);
+        setPictureModalVisible(true);
+    };
 
     return (
         <View style={styles.screen}>
@@ -242,18 +415,26 @@ const POSDamageTab = ({onStockChanged}) => {
             <View style={styles.metricsRow}>
                 <View style={styles.metricCard}>
                     <TextComponent style={styles.metricValue}>
-                        {items.length}
+                        {damageCounts.total}
                     </TextComponent>
                     <TextComponent style={styles.metricLabel}>
-                        Entries
+                        Total
                     </TextComponent>
                 </View>
                 <View style={styles.metricCard}>
-                    <TextComponent style={styles.metricValue}>
-                        {totalQuantity}
+                    <TextComponent style={[styles.metricValue, {color: '#d97706'}]}>
+                        {damageCounts.pending}
                     </TextComponent>
                     <TextComponent style={styles.metricLabel}>
-                        Qty marked
+                        Pending
+                    </TextComponent>
+                </View>
+                <View style={styles.metricCard}>
+                    <TextComponent style={[styles.metricValue, {color: '#16a34a'}]}>
+                        {damageCounts.fixed}
+                    </TextComponent>
+                    <TextComponent style={styles.metricLabel}>
+                        Fixed
                     </TextComponent>
                 </View>
             </View>
@@ -296,19 +477,12 @@ const POSDamageTab = ({onStockChanged}) => {
                                     {item.item_name}
                                 </TextComponent>
                                 <TextComponent style={styles.itemMeta}>
-                                    Qty: {item.quantity} •{' '}
-                                    {formatDateTime(item.created_at)}
+                                    Qty: {item.quantity} • Created: {formatDateTime(item.created_at)}
+                                </TextComponent>
+                                <TextComponent style={styles.itemMeta}>
+                                    Cashier: {item.cashier_name || 'Unknown cashier'}
                                 </TextComponent>
                             </View>
-                            <TouchableOpacity
-                                style={styles.deleteBtn}
-                                onPress={() => confirmDeleteItem(item.id)}>
-                                <MaterialCommunityIcons
-                                    name="trash-can-outline"
-                                    size={18}
-                                    color="#dc2626"
-                                />
-                            </TouchableOpacity>
                         </View>
                         <TextComponent style={styles.reasonLabel}>
                             Reason
@@ -316,6 +490,41 @@ const POSDamageTab = ({onStockChanged}) => {
                         <TextComponent style={styles.reasonText}>
                             {item.reason}
                         </TextComponent>
+                        {getImageUri(item.image_path) && (
+                            <TouchableOpacity
+                                activeOpacity={0.85}
+                                onPress={() => openPicturePreview(item.image_path)}>
+                                <Image
+                                    source={{uri: getImageUri(item.image_path)}}
+                                    style={styles.damageImage}
+                                    resizeMode="cover"
+                                />
+                                <TextComponent style={styles.pictureHint}>
+                                    Tap to view picture
+                                </TextComponent>
+                            </TouchableOpacity>
+                        )}
+                        <View style={styles.itemActions}>
+                            <TextComponent style={styles.statusText}>
+                                Status: {item.status === 'Approved' || item.status === 'Resolved' ? 'Fixed' : 'Pending'}
+                            </TextComponent>
+                            {item.status !== 'Approved' && item.status !== 'Resolved' && (
+                                <TouchableOpacity
+                                    style={styles.fixedBtn}
+                                    onPress={() => markAsFixed(item)}
+                                    disabled={fixingId === item.id}
+                                    activeOpacity={0.7}>
+                                    <MaterialCommunityIcons
+                                        name={fixingId === item.id ? 'loading' : 'check-circle-outline'}
+                                        size={16}
+                                        color="#0f766e"
+                                    />
+                                    <TextComponent style={styles.fixedBtnText}>
+                                        {fixingId === item.id ? 'Fixing...' : 'Fix damage'}
+                                    </TextComponent>
+                                </TouchableOpacity>
+                            )}
+                        </View>
                     </View>
                 )}
                 refreshing={refreshing}
@@ -411,6 +620,26 @@ const POSDamageTab = ({onStockChanged}) => {
                         />
 
                         <TouchableOpacity
+                            style={styles.pictureBtn}
+                            onPress={pickDamageImage}>
+                            <MaterialCommunityIcons
+                                name="camera-plus-outline"
+                                size={18}
+                                color="#0f766e"
+                            />
+                            <TextComponent style={styles.pictureBtnText}>
+                                {form.image ? 'Change damage picture' : 'Add damage picture'}
+                            </TextComponent>
+                        </TouchableOpacity>
+                        {form.image?.uri && (
+                            <Image
+                                source={{uri: form.image.uri}}
+                                style={styles.selectedImage}
+                                resizeMode="cover"
+                            />
+                        )}
+
+                        <TouchableOpacity
                             style={styles.saveBtn}
                             onPress={saveItem}>
                             <TextComponent style={styles.saveBtnText}>
@@ -437,6 +666,38 @@ const POSDamageTab = ({onStockChanged}) => {
                                 OK
                             </TextComponent>
                         </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
+
+            <Modal
+                visible={pictureModalVisible}
+                animationType="fade"
+                transparent
+                onRequestClose={() => setPictureModalVisible(false)}>
+                <View style={styles.pictureModalBackdrop}>
+                    <View style={styles.pictureModalBox}>
+                        <View style={styles.pictureModalHeader}>
+                            <TextComponent style={styles.pictureModalTitle}>
+                                Damage picture
+                            </TextComponent>
+                            <TouchableOpacity
+                                onPress={() => setPictureModalVisible(false)}
+                                style={styles.pictureCloseBtn}>
+                                <MaterialCommunityIcons
+                                    name="close"
+                                    size={22}
+                                    color="#fff"
+                                />
+                            </TouchableOpacity>
+                        </View>
+                        {selectedPictureUri && (
+                            <Image
+                                source={{uri: selectedPictureUri}}
+                                style={styles.fullDamageImage}
+                                resizeMode="contain"
+                            />
+                        )}
                     </View>
                 </View>
             </Modal>
@@ -571,6 +832,26 @@ const styles = StyleSheet.create({
     },
     itemName: {fontSize: 15, fontWeight: '800', color: '#0f172a'},
     itemMeta: {fontSize: 12, color: '#64748b', marginTop: 3},
+    damageImage: {
+        width: '100%',
+        height: 150,
+        borderRadius: 12,
+        marginTop: 10,
+        backgroundColor: '#f1f5f9',
+    },
+    pictureHint: {
+        position: 'absolute',
+        right: 8,
+        bottom: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 8,
+        overflow: 'hidden',
+        color: '#fff',
+        fontSize: 11,
+        fontWeight: '700',
+        backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    },
     deleteBtn: {
         width: 36,
         height: 36,
@@ -585,7 +866,92 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         marginTop: 12,
     },
+    itemActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 12,
+        gap: 8,
+    },
+    statusText: {
+        fontSize: 12,
+        color: '#64748b',
+        fontWeight: '600',
+    },
+    fixedBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        borderWidth: 1,
+        borderColor: '#99f6e4',
+        borderRadius: 8,
+        paddingHorizontal: 9,
+        paddingVertical: 6,
+        backgroundColor: '#f0fdfa',
+    },
+    fixedBtnText: {
+        fontSize: 12,
+        color: '#0f766e',
+        fontWeight: '700',
+    },
     reasonText: {fontSize: 13, color: '#334155', marginTop: 4, lineHeight: 18},
+    pictureBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 7,
+        borderWidth: 1,
+        borderColor: '#99f6e4',
+        borderRadius: 12,
+        paddingVertical: 10,
+        marginTop: 14,
+        backgroundColor: '#f0fdfa',
+    },
+    pictureBtnText: {fontSize: 13, color: '#0f766e', fontWeight: '700'},
+    selectedImage: {
+        width: '100%',
+        height: 130,
+        borderRadius: 12,
+        marginTop: 10,
+        backgroundColor: '#f1f5f9',
+    },
+    pictureModalBackdrop: {
+        flex: 1,
+        justifyContent: 'center',
+        backgroundColor: 'rgba(15, 23, 42, 0.9)',
+        padding: 16,
+    },
+    pictureModalBox: {
+        width: '100%',
+        height: '80%',
+        borderRadius: 18,
+        overflow: 'hidden',
+        backgroundColor: '#0f172a',
+    },
+    pictureModalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+    },
+    pictureModalTitle: {
+        color: '#fff',
+        fontSize: 16,
+        fontWeight: '800',
+    },
+    pictureCloseBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.15)',
+    },
+    fullDamageImage: {
+        flex: 1,
+        width: '100%',
+    },
     modalBackdrop: {
         flex: 1,
         backgroundColor: 'rgba(15, 23, 42, 0.45)',

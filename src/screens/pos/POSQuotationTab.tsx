@@ -32,7 +32,8 @@ import {
     calculateTotal,
     calculateQuotationTotals,
     calculateCombinedQuotationPrice,
-    createQuotationPricingKey,
+    calculateSquareFootAluminumPrice,
+    getFixedBlackAluminumPricePerSqFt,
     formatCurrency,
 } from '../../utils/quotationCalculator';
 
@@ -161,6 +162,14 @@ const POSQuotationTab = () => {
         return selectedCategory?.category_name?.toLowerCase().includes('glass') ?? false;
     }, [availableCategories, selectedCategoryId]);
 
+    const isAluminumCategorySelected = useMemo(() => {
+        if (selectedCategoryId === ALL_PRODUCTS_CATEGORY) return false;
+        const selectedCategory = availableCategories.find(
+            category => String(category.id) === selectedCategoryId,
+        );
+        return selectedCategory?.category_name?.toLowerCase().includes('aluminum') ?? false;
+    }, [availableCategories, selectedCategoryId]);
+
     useEffect(() => {
         if (!filteredProducts.some(item => Number(item.id) === productId)) {
             setProductId(filteredProducts[0] ? Number(filteredProducts[0].id) : 0);
@@ -168,6 +177,11 @@ const POSQuotationTab = () => {
     }, [filteredProducts, productId]);
 
     const selectedProduct = products.find(item => Number(item.id) === productId);
+    const currentGlassPricingKey = JSON.stringify(['sqft', unit, glassColor, aluminumProfile]);
+    const currentAluminumPricingKey = JSON.stringify(['aluminum-sqft', productId, aluminumProfile]);
+    const fixedGlassPricePerSqFt = isGlassCategorySelected && !isAluminumCategorySelected
+        ? getFixedBlackAluminumPricePerSqFt(glassColor, aluminumProfile)
+        : undefined;
     
     // Generate one combined Glass + Aluminum Profile line item.
     const quotationSummary = useMemo(() => {
@@ -183,19 +197,40 @@ const POSQuotationTab = () => {
             };
         }
         try {
-            const pricingKey = createQuotationPricingKey(
-                Number(width),
-                Number(height),
-                unit as any,
-                glassColor,
-                5,
-                aluminumProfile,
-            );
+            if (isAluminumCategorySelected) {
+                const enteredPrice = pricePerSqFtOverrides[currentAluminumPricingKey];
+                const estimate = calculateSquareFootAluminumPrice({
+                    width: Number(width),
+                    height: Number(height),
+                    unit: unit as any,
+                    panelCount: Number(panelCount),
+                    pricePerSqFt: Number(enteredPrice),
+                });
+                const items = [{
+                    id: 'aluminum-profile-square-foot',
+                    type: 'aluminum',
+                    name: `${selectedProduct.product_name} Aluminum Frame`,
+                    quantity: Number(panelCount),
+                    unitPrice: estimate.materialCost / Number(panelCount),
+                    description: `${width} × ${height} ${unit} | Area: ${estimate.areaSqFt.toFixed(2)} sq. ft. | Rate: ${formatCurrency(estimate.pricePerSqFt)}/sq. ft.`,
+                    lineTotal: estimate.materialCost,
+                }];
+                const subtotal = calculateSubtotal(items);
+                return {
+                    lineItems: items,
+                    areaSqFt: estimate.areaSqFt,
+                    pricePerSqFt: estimate.pricePerSqFt,
+                    subtotal,
+                    discountAmount: 0,
+                    taxAmount: 0,
+                    total: subtotal,
+                };
+            }
+            const pricingKey = JSON.stringify(['sqft', unit, glassColor, aluminumProfile]);
             const enteredPrice = pricePerSqFtOverrides[pricingKey];
             const hasEnteredPrice = enteredPrice !== undefined && enteredPrice.trim() !== '';
             const effectivePricing = hasEnteredPrice
                 ? [
-                    ...pricing,
                     {
                         width: Number(width),
                         height: Number(height),
@@ -205,6 +240,7 @@ const POSQuotationTab = () => {
                         aluminumProfile,
                         pricePerSqFt: Number(enteredPrice),
                     },
+                    ...pricing,
                 ]
                 : pricing;
             const estimate = calculateCombinedQuotationPrice({
@@ -216,14 +252,18 @@ const POSQuotationTab = () => {
             glassColor: glassColor as any,
             aluminumProfile,
             pricing: effectivePricing,
+            pricePerSqFtOverride: fixedGlassPricePerSqFt !== undefined &&
+                pricePerSqFtOverrides[currentGlassPricingKey] !== undefined
+                ? Number(pricePerSqFtOverrides[currentGlassPricingKey])
+                : undefined,
             });
 
             const items = [{
                 id: 'combined-glass-aluminum',
                 type: 'material',
                 name: glassColor && aluminumProfile
-                    ? `${glassColor} + ${aluminumProfile} Aluminum Profile`
-                    : glassColor || (aluminumProfile ? `${aluminumProfile} Aluminum Profile` : 'Product + Glass'),
+                    ? `${glassColor} + ${aluminumProfile} Aluminum Frame`
+                    : glassColor || (aluminumProfile ? `${aluminumProfile} Aluminum Frame` : 'Product + Glass'),
                 quantity: Number(panelCount),
                 unitPrice: estimate.materialCost / Number(panelCount),
                 description: `${glassThickness} | ${width} × ${height} ${unit} | Area: ${estimate.areaSqFt.toFixed(2)} sq. ft. | Rate: ${formatCurrency(estimate.pricePerSqFt)}/sq. ft.`,
@@ -268,11 +308,16 @@ const POSQuotationTab = () => {
         panelCount,
         pricing,
         pricePerSqFtOverrides,
+        isAluminumCategorySelected,
         serviceMode,
         discountType,
         discountValue,
         taxPercentage,
     ]);
+
+    const currentManualPrice = isAluminumCategorySelected
+        ? pricePerSqFtOverrides[currentAluminumPricingKey]
+        : pricePerSqFtOverrides[currentGlassPricingKey];
 
     const quotationOptionKey = JSON.stringify([
         productId, unit, design, glassThickness, glassColor,
@@ -300,6 +345,14 @@ const POSQuotationTab = () => {
     const calculateQuotation = () => {
         if (!selectedProduct || Number(width) <= 0 || Number(height) <= 0 || Number(panelCount) <= 0) {
             return Alert.alert('Quotation', 'Please select a product and enter valid dimensions.');
+        }
+        if ((fixedGlassPricePerSqFt === undefined || currentManualPrice !== undefined) && (
+            currentManualPrice === undefined || currentManualPrice.trim() === '' || Number(currentManualPrice) <= 0
+        )) {
+            return Alert.alert(
+                'Quotation',
+                'Please enter a valid Price sq. ft. before calculating.',
+            );
         }
         if (quotationSummary.error) {
             return Alert.alert('Quotation', quotationSummary.error);
@@ -334,7 +387,7 @@ const POSQuotationTab = () => {
             price: quotationSummary.subtotal,
             qty: 1,
             configurationKey,
-            description: `${glassThickness}${glassColor ? `, ${glassColor}` : ''}${aluminumProfile ? `, ${aluminumProfile} Aluminum Profile` : ''}, ${width}×${height}${unit}, Area: ${quotationSummary.areaSqFt.toFixed(2)} sq. ft.`,
+            description: `${glassThickness}${glassColor ? `, ${glassColor}` : ''}${aluminumProfile ? `, ${aluminumProfile} Aluminum Frame` : ''}, ${width}×${height}${unit}, Area: ${quotationSummary.areaSqFt.toFixed(2)} sq. ft.`,
             lineItems: quotationSummary.lineItems,
         };
         
@@ -466,7 +519,7 @@ const POSQuotationTab = () => {
             {expandedQuoteIndex === index && (
                 <View style={styles.quoteExpandedContent}>
                     <TextComponent style={styles.quoteMeta}>
-                        Subtotal: {money(Number(quote.subtotal))} | Discount: {money(Number(quote.discount))}
+                        Subtotal: {money(Number(quote.subtotal))}
                     </TextComponent>
                     <TextComponent style={styles.quoteMeta}>
                         Created: {new Date(quote.created_at).toLocaleDateString('en-PH')}
@@ -488,15 +541,10 @@ const POSQuotationTab = () => {
         </TouchableOpacity>
     );
 
-    const currentPricingKey = createQuotationPricingKey(
-        Number(width),
-        Number(height),
-        unit as any,
-        glassColor,
-        5,
-        aluminumProfile,
+    const priceInputKey = isAluminumCategorySelected ? currentAluminumPricingKey : currentGlassPricingKey;
+    const priceInputValue = pricePerSqFtOverrides[priceInputKey] ?? (
+        fixedGlassPricePerSqFt === undefined ? '' : String(fixedGlassPricePerSqFt)
     );
-    const pricePerSqFtInput = pricePerSqFtOverrides[currentPricingKey] ?? '';
 
     if (loading) {
         return (
@@ -553,32 +601,38 @@ const POSQuotationTab = () => {
                 </View>
             </View>
 
-            {/* Frame & Glass Options: only available for glass categories */}
-            {isGlassCategorySelected && (
+            {/* Material Options */}
+            {(isGlassCategorySelected || isAluminumCategorySelected) && (
             <View style={styles.card}>
-                <TextComponent style={styles.sectionTitle}>🎨 Frame & Glass Specifications</TextComponent>
-                
-                <TextComponent style={styles.sectionLabel}>
-                    Glass Thickness <TextComponent style={styles.required}>*</TextComponent>
+                <TextComponent style={styles.sectionTitle}>
+                    {isAluminumCategorySelected ? '🪟 Aluminum Frame' : '🎨 Frame & Glass Specifications'}
                 </TextComponent>
-                <View style={styles.picker}>
-                    <Picker selectedValue={glassThickness} onValueChange={setGlassThickness}>
-                        {choices.thickness.map(type => (
-                            <Picker.Item key={type} label={type} value={type} />
-                        ))}
-                    </Picker>
-                </View>
+
+                {isGlassCategorySelected && (
+                    <>
+                        <TextComponent style={styles.sectionLabel}>
+                            Glass Thickness <TextComponent style={styles.required}>*</TextComponent>
+                        </TextComponent>
+                        <View style={styles.picker}>
+                            <Picker selectedValue={glassThickness} onValueChange={setGlassThickness}>
+                                {choices.thickness.map(type => (
+                                    <Picker.Item key={type} label={type} value={type} />
+                                ))}
+                            </Picker>
+                        </View>
+
+                        <TextComponent style={styles.sectionLabel}>
+                            Glass Type / Color
+                        </TextComponent>
+                        <View style={styles.optionsGrid}>
+                            {option('No Glass Type', !glassColor, () => setGlassColor(''))}
+                            {choices.glassColor.map(value => option(value, glassColor === value, () => setGlassColor(value)))}
+                        </View>
+                    </>
+                )}
 
                 <TextComponent style={styles.sectionLabel}>
-                    Glass Type / Color
-                </TextComponent>
-                <View style={styles.optionsGrid}>
-                    {option('No Glass Type', !glassColor, () => setGlassColor(''))}
-                    {choices.glassColor.map(value => option(value, glassColor === value, () => setGlassColor(value)))}
-                </View>
-
-                <TextComponent style={styles.sectionLabel}>
-                    Aluminum Profile
+                    Aluminum Frame
                 </TextComponent>
                 <View style={styles.picker}>
                     <Picker selectedValue={aluminumProfile} onValueChange={setAluminumProfile}>
@@ -643,7 +697,7 @@ const POSQuotationTab = () => {
                 </View>
 
                 <TextComponent style={styles.sectionLabel}>
-                    Number of Panels
+                    Number of Windows
                 </TextComponent>
                 <View style={styles.quantityInputGroup}>
                     <TouchableOpacity
@@ -672,11 +726,13 @@ const POSQuotationTab = () => {
                     Price sq. ft.
                 </TextComponent>
                 <TextInput
-                    value={pricePerSqFtInput}
-                    onChangeText={value => setPricePerSqFtOverrides(current => ({
-                        ...current,
-                        [currentPricingKey]: value,
-                    }))}
+                    value={priceInputValue}
+                    onChangeText={value => {
+                        setPricePerSqFtOverrides(current => ({
+                            ...current,
+                            [priceInputKey]: value,
+                        }));
+                    }}
                     keyboardType="decimal-pad"
                     style={styles.input}
                     placeholder="Enter price sq. ft."
@@ -701,20 +757,22 @@ const POSQuotationTab = () => {
                                 {money(displayedSummary.pricePerSqFt)}
                             </TextComponent>
                         </View>
+                        {!isAluminumCategorySelected && (
+                            <View style={styles.summaryRow}>
+                                <TextComponent style={styles.summaryLabel}>Glass Type</TextComponent>
+                                <TextComponent style={styles.summaryValue}>
+                                    {glassColor || 'None'}
+                                </TextComponent>
+                            </View>
+                        )}
                         <View style={styles.summaryRow}>
-                            <TextComponent style={styles.summaryLabel}>Glass Type</TextComponent>
-                            <TextComponent style={styles.summaryValue}>
-                                {glassColor || 'None'}
-                            </TextComponent>
-                        </View>
-                        <View style={styles.summaryRow}>
-                            <TextComponent style={styles.summaryLabel}>Aluminum Profile</TextComponent>
+                            <TextComponent style={styles.summaryLabel}>Aluminum Frame</TextComponent>
                             <TextComponent style={styles.summaryValue}>
                                 {aluminumProfile || 'None'}
                             </TextComponent>
                         </View>
                         <TextComponent style={styles.priceHint}>
-                            Calculation: {displayedSummary.areaSqFt.toFixed(2)} sq. ft. × {money(displayedSummary.pricePerSqFt)} × {panelCount} panel(s)
+                            {`Calculation: ${displayedSummary.areaSqFt.toFixed(2)} sq. ft. × ${money(displayedSummary.pricePerSqFt)} × ${panelCount} panel(s)`}
                         </TextComponent>
                         <View style={styles.summaryRow}>
                             <TextComponent style={styles.summaryLabel}>Final Price</TextComponent>

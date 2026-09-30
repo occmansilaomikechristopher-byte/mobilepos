@@ -6,7 +6,6 @@ import {
     StatusBar,
     Alert,
     TouchableOpacity,
-    ScrollView,
 } from 'react-native';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import {
@@ -72,39 +71,34 @@ const TABS = [
     {icon: 'settings', label: 'Settings'},
 ];
 
-const BottomTabBar = () => {
+export const BottomTabBar = () => {
     const activeIndex = useTabIndex();
     const goTo = useTabNavigation();
     return (
-        <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.tabBarContent}>
-            <View style={styles.tabBar}>
-                {TABS.map((tab, idx) => {
-                    const active = activeIndex === idx;
-                    return (
-                        <TouchableOpacity
-                            key={idx}
-                            style={styles.tabItem}
-                            onPress={() => goTo(idx)}>
-                            <MaterialIcons
-                                name={tab.icon}
-                                size={22}
-                                color={active ? PRIMARY_COLOR : '#999999'}
-                            />
-                            <TextComponent
-                                style={[
-                                    styles.tabText,
-                                    active && styles.tabTextActive,
-                                ]}>
-                                {tab.label}
-                            </TextComponent>
-                        </TouchableOpacity>
-                    );
-                })}
-            </View>
-        </ScrollView>
+        <View style={styles.tabBar}>
+            {TABS.map((tab, idx) => {
+                const active = activeIndex === idx;
+                return (
+                    <TouchableOpacity
+                        key={idx}
+                        style={styles.tabItem}
+                        onPress={() => goTo(idx)}>
+                        <MaterialIcons
+                            name={tab.icon}
+                            size={22}
+                            color={active ? PRIMARY_COLOR : '#999999'}
+                        />
+                        <TextComponent
+                            style={[
+                                styles.tabText,
+                                active && styles.tabTextActive,
+                            ]}>
+                            {tab.label}
+                        </TextComponent>
+                    </TouchableOpacity>
+                );
+            })}
+        </View>
     );
 };
 
@@ -214,10 +208,6 @@ const styles = StyleSheet.create({
     greeting: {color: '#ffffff', fontSize: 13},
     name: {color: '#ffffff', fontSize: 20, fontWeight: 'bold', marginTop: 2},
     site: {color: '#ffffff', fontSize: 12, marginTop: 4},
-    tabBarContent: {
-        paddingHorizontal: 8,
-        paddingVertical: 6,
-    },
     tabBar: {
         flexDirection: 'row',
         backgroundColor: '#ffffff',
@@ -226,11 +216,15 @@ const styles = StyleSheet.create({
         borderRadius: 16,
         paddingHorizontal: 4,
         paddingVertical: 4,
+        height: 64,
+        flexGrow: 0,
+        flexShrink: 0,
     },
     tabItem: {
-        minWidth: 70,
+        flex: 1,
+        minWidth: 0,
         paddingVertical: 8,
-        paddingHorizontal: 6,
+        paddingHorizontal: 2,
         alignItems: 'center',
         justifyContent: 'center',
     },

@@ -184,9 +184,10 @@ const useGlobalStore = create<Props>(set => ({
                 return;
             }
             const {role, id, name, employer_name} = response.data?.user;
-            const {site_name, site_address, site_code, cluster} =
-                response.data?.site;
-            const site_id = response.data?.site?.id;
+            const branch = response.data?.branch;
+            const {site_name = '', site_address = '', site_code = '', cluster = ''} =
+                response.data?.site || {};
+            const site_id = response.data?.site?.id || branch?.id || 0;
             await AsyncStorage.setItem('userid', id.toString());
             await AsyncStorage.setItem('userType', role.toString());
             await AsyncStorage.setItem('name', name.toString());
@@ -199,6 +200,13 @@ const useGlobalStore = create<Props>(set => ({
                 employer_name.toString(),
             );
             await AsyncStorage.setItem('cluster', cluster.toString());
+            if (branch?.id) {
+                await AsyncStorage.multiSet([
+                    ['branch_id', branch.id.toString()],
+                    ['branch_code', branch.branch_code || ''],
+                    ['branch_name', branch.branch_name || ''],
+                ]);
+            }
             set({role: role});
             set({success: {visible: true, type: 'login-success'}});
             set({loading: {visible: false, message: ''}});

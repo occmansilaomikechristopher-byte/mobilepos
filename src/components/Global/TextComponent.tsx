@@ -9,6 +9,7 @@ interface TextProps {
     variant?: any;
     error?: boolean;
     numberOfLines?: number;
+    ellipsizeMode?: 'head' | 'middle' | 'tail' | 'clip';
     onPress?: () => void;
     selectable?: boolean;
     allowFontScaling?: boolean;
@@ -21,6 +22,7 @@ const TextComponent: React.FC<TextProps> = ({
     error,
     variant,
     numberOfLines,
+    ellipsizeMode,
     onPress,
     selectable,
     allowFontScaling,
@@ -33,6 +35,7 @@ const TextComponent: React.FC<TextProps> = ({
         <RNText
             variant={variant}
             numberOfLines={numberOfLines}
+            ellipsizeMode={ellipsizeMode}
             onPress={onPress}
             selectable={selectable}
             allowFontScaling={allowFontScaling}
