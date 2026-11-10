@@ -36,7 +36,6 @@ import useNotificationList, {
     getUnreadNotificationCount,
     markNotificationsRead,
 } from '../hooks/useNotificationList';
-import axiosConfig from '../utils/axiosConfig';
 import {useQueryClient} from 'react-query';
 import {showMessage} from 'react-native-flash-message';
 
@@ -157,36 +156,31 @@ const BottomTabBar = ({isCashier, isSecretary}) => {
     return (
         <View style={styles.tabBarWrap}>
             <ScrollView
-                horizontal
+                horizontal={tabs.length > 5}
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.tabBarContent}>
                 <View style={styles.tabBar}>
                     {tabs.map((tab, idx) => {
                         const active = activeIndex === idx;
+                        const iconName = tab.label === 'POS' ? 'cart-outline' : tab.icon;
                         return (
                             <TouchableOpacity
                                 key={idx}
                                 style={styles.tabItem}
+                                activeOpacity={0.7}
                                 onPress={() => goTo(idx)}>
-                                {active ? (
-                                    <LinearGradient
-                                        colors={['#0f766e', '#14b8a6']}
-                                        style={styles.activeTabIcon}>
-                                        <MaterialCommunityIcons
-                                            name={tab.icon}
-                                            size={18}
-                                            color="#fff"
-                                        />
-                                    </LinearGradient>
-                                ) : (
-                                    <View style={styles.inactiveTabIcon}>
-                                        <MaterialCommunityIcons
-                                            name={tab.icon}
-                                            size={18}
-                                            color="#64748b"
-                                        />
-                                    </View>
-                                )}
+                                <View
+                                    style={
+                                        active
+                                            ? styles.activeTabIconPill
+                                            : styles.inactiveTabIcon
+                                    }>
+                                    <MaterialCommunityIcons
+                                        name={iconName}
+                                        size={20}
+                                        color={active ? '#0f766e' : '#64748b'}
+                                    />
+                                </View>
                                 <TextComponent
                                     style={[
                                         styles.tabText,
@@ -199,6 +193,78 @@ const BottomTabBar = ({isCashier, isSecretary}) => {
                     })}
                 </View>
             </ScrollView>
+        </View>
+    );
+};
+
+const DashboardHeader = ({
+    branch,
+    initials,
+    isCashier,
+    isSecretary,
+    notifications,
+    newNotificationCount,
+    setNotificationOpen,
+    markVisibleNotificationsRead,
+    setLastNotificationId,
+}) => {
+    const activeIndex = useTabIndex();
+    const tabs = getTabConfig(isCashier, isSecretary);
+    const currentTab = tabs[activeIndex] || tabs[0];
+
+    return (
+        <View style={styles.header}>
+            <View style={styles.headerTopRow}>
+                <View style={{flex: 1}}>
+                    <TextComponent style={styles.headerTitle}>
+                        {currentTab.label}
+                    </TextComponent>
+                    <View style={styles.branchRow}>
+                        <MaterialCommunityIcons
+                            name="storefront-outline"
+                            size={16}
+                            color="#0f172a"
+                        />
+                        <TextComponent style={styles.branchText}>
+                            {branch || 'Main branch'}
+                        </TextComponent>
+                        <MaterialCommunityIcons
+                            name="chevron-down"
+                            size={18}
+                            color="#64748b"
+                        />
+                    </View>
+                </View>
+                <View style={styles.headerActions}>
+                    <TouchableOpacity
+                        style={styles.notifButton}
+                        onPress={() => {
+                            if (notifications.length > 0) {
+                                setLastNotificationId(notifications[0].id);
+                            }
+                            markVisibleNotificationsRead();
+                            setNotificationOpen(true);
+                        }}>
+                        <MaterialCommunityIcons
+                            name="bell-outline"
+                            size={18}
+                            color="#0f766e"
+                        />
+                        {newNotificationCount > 0 && (
+                            <View style={styles.notifBadge}>
+                                <TextComponent style={styles.notifBadgeText}>
+                                    {newNotificationCount}
+                                </TextComponent>
+                            </View>
+                        )}
+                    </TouchableOpacity>
+                    <View style={styles.avatarBadge}>
+                        <TextComponent style={styles.avatarText}>
+                            {initials}
+                        </TextComponent>
+                    </View>
+                </View>
+            </View>
         </View>
     );
 };
@@ -247,27 +313,6 @@ const POSDashboard = ({navigation}: Props) => {
                 type: 'danger',
                 duration: 3000,
             });
-        }
-    };
-
-    const deleteNotification = async (notificationId: number) => {
-        try {
-            const {status, data} = await axiosConfig.post(
-                '?action=mobile-notification-delete',
-                {notification_id: notificationId},
-            );
-            if (status === 200 && data?.result) {
-                queryClient.invalidateQueries(['notifications']);
-                queryClient.invalidateQueries(['notification-list']);
-                setNewNotificationCount(prev => Math.max(0, prev - 1));
-                showMessage({
-                    message: 'Notification deleted',
-                    type: 'success',
-                    duration: 3000,
-                });
-            }
-        } catch (error: any) {
-            console.error('❌ deleteNotification Error:', error);
         }
     };
 
@@ -335,78 +380,20 @@ const POSDashboard = ({navigation}: Props) => {
 
     return (
         <View style={styles.root}>
-            <StatusBar barStyle="light-content" backgroundColor="#0f766e" />
-            <LinearGradient
-                colors={['#0f766e', '#14b8a6']}
-                start={{x: 0, y: 0}}
-                end={{x: 1, y: 1}}
-                style={styles.header}>
-                <View style={styles.headerDecor} />
-                <View style={styles.headerTopRow}>
-                    <View style={{flex: 1}}>
-                        <TextComponent style={styles.headerLabel}>
-                            Welcome back,
-                        </TextComponent>
-                        <TextComponent style={styles.headerName}>
-                            {name || 'Sales Team'}
-                        </TextComponent>
-                    </View>
-                    <View style={styles.headerActions}>
-                        <TouchableOpacity
-                            style={styles.notifButton}
-                            onPress={() => {
-                                if (notifications.length > 0) {
-                                    setLastNotificationId(notifications[0].id);
-                                }
-                                markVisibleNotificationsRead();
-                                setNotificationOpen(true);
-                            }}>
-                            <MaterialCommunityIcons
-                                name="bell-outline"
-                                size={18}
-                                color="#fff"
-                            />
-                            {newNotificationCount > 0 && (
-                                <View style={styles.notifBadge}>
-                                    <TextComponent style={styles.notifBadgeText}>
-                                        {newNotificationCount}
-                                    </TextComponent>
-                                </View>
-                            )}
-                        </TouchableOpacity>
-                        <View style={styles.avatarBadge}>
-                            <TextComponent style={styles.avatarText}>
-                                {initials}
-                            </TextComponent>
-                        </View>
-                    </View>
-                </View>
-                <View style={styles.headerBottomRow}>
-                    <View style={styles.branchBadge}>
-                        <MaterialCommunityIcons
-                            name="office-building-outline"
-                            size={14}
-                            color="#ecfeff"
-                        />
-                        <TextComponent style={styles.branchText}>
-                            {branch || 'Main Branch'}
-                        </TextComponent>
-                    </View>
-                    <View style={styles.statusPill}>
-                        <MaterialCommunityIcons
-                            name="check-decagram"
-                            size={14}
-                            color="#ecfeff"
-                        />
-                        <TextComponent style={styles.statusText}>
-                            Online
-                        </TextComponent>
-                    </View>
-                </View>
-            </LinearGradient>
-
-            <View style={styles.contentShell}>
-                <TabsProvider defaultIndex={0}>
+            <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+            <TabsProvider defaultIndex={0}>
+                <DashboardHeader
+                    branch={branch}
+                    initials={initials}
+                    isCashier={isCashier}
+                    isSecretary={isSecretary}
+                    notifications={notifications}
+                    newNotificationCount={newNotificationCount}
+                    setNotificationOpen={setNotificationOpen}
+                    markVisibleNotificationsRead={markVisibleNotificationsRead}
+                    setLastNotificationId={setLastNotificationId}
+                />
+                <View style={styles.contentShell}>
                     <TabContent
                         navigation={navigation}
                         isCashier={isCashier}
@@ -416,12 +403,12 @@ const POSDashboard = ({navigation}: Props) => {
                             setStockRefreshKey(previous => previous + 1)
                         }
                     />
-                    <BottomTabBar
-                        isCashier={isCashier}
-                        isSecretary={isSecretary}
-                    />
-                </TabsProvider>
-            </View>
+                </View>
+                <BottomTabBar
+                    isCashier={isCashier}
+                    isSecretary={isSecretary}
+                />
+            </TabsProvider>
 
             <Modal visible={notificationOpen} animationType="slide" transparent>
                 <View style={styles.notificationModalBackdrop}>
@@ -470,15 +457,6 @@ const POSDashboard = ({navigation}: Props) => {
                                                 {new Date(item.created_at).toLocaleString()}
                                             </TextComponent>
                                         )}
-                                        <TouchableOpacity
-                                            style={styles.notificationDeleteButton}
-                                            onPress={() => deleteNotification(item.id)}>
-                                            <MaterialCommunityIcons
-                                                name="trash-can-outline"
-                                                size={20}
-                                                color="#ef4444"
-                                            />
-                                        </TouchableOpacity>
                                     </View>
                                 )}
                                 contentContainerStyle={styles.notificationList}
@@ -492,62 +470,65 @@ const POSDashboard = ({navigation}: Props) => {
 };
 
 const styles = StyleSheet.create({
-    root: {flex: 1, backgroundColor: '#f8fafc'},
+    root: {flex: 1, backgroundColor: '#ffffff'},
     header: {
-        paddingTop: Platform.OS === 'ios' ? 48 : 28,
-        paddingBottom: 22,
-        paddingHorizontal: 20,
-        overflow: 'hidden',
-    },
-    headerDecor: {
-        position: 'absolute',
-        right: -25,
-        top: -10,
-        width: 140,
-        height: 140,
-        borderRadius: 70,
-        backgroundColor: 'rgba(255,255,255,0.16)',
+        backgroundColor: '#ffffff',
+        paddingTop: Platform.OS === 'ios' ? 48 : 14,
+        paddingBottom: 10,
+        paddingHorizontal: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: '#f1f5f9',
     },
     headerTopRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        zIndex: 1,
     },
-    headerLabel: {
-        color: '#ccfbf1',
-        fontSize: 12,
-        fontWeight: '600',
-        letterSpacing: 0.8,
-    },
-    headerName: {
-        color: '#ffffff',
-        fontSize: 24,
+    headerTitle: {
+        fontSize: 26,
         fontWeight: '800',
-        marginTop: 4,
+        color: '#0f172a',
+        letterSpacing: -0.5,
     },
-    headerActions: {flexDirection: 'row', alignItems: 'center', gap: 10},
+    branchRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 3,
+        gap: 4,
+    },
+    branchText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#0f172a',
+    },
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
     notifButton: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: 'rgba(255,255,255,0.2)',
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#f8fafc',
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.24)',
+        borderColor: '#e2e8f0',
     },
     avatarBadge: {
-        width: 42,
-        height: 42,
-        borderRadius: 21,
-        backgroundColor: 'rgba(255,255,255,0.2)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.24)',
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#ccfbf1',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    avatarText: {color: '#ffffff', fontWeight: '700'},
+    avatarText: {
+        color: '#0f766e',
+        fontWeight: '800',
+        fontSize: 14,
+    },
     notifBadge: {
         position: 'absolute',
         top: -6,
@@ -564,6 +545,57 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 10,
         fontWeight: '800',
+    },
+    contentShell: {flex: 1},
+    tabContent: {flex: 1},
+    tabBarWrap: {
+        backgroundColor: '#ffffff',
+        borderTopWidth: 1,
+        borderTopColor: '#f1f5f9',
+        paddingBottom: Platform.OS === 'ios' ? 22 : 6,
+        paddingTop: 6,
+    },
+    tabBarContent: {
+        flexGrow: 1,
+        paddingHorizontal: 4,
+    },
+    tabBar: {
+        flexDirection: 'row',
+        justifyContent: 'space-around',
+        alignItems: 'center',
+        minWidth: '100%',
+        backgroundColor: '#ffffff',
+    },
+    tabItem: {
+        width: 82,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 2,
+    },
+    activeTabIconPill: {
+        backgroundColor: '#ccfbf1',
+        paddingHorizontal: 16,
+        paddingVertical: 4,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    inactiveTabIcon: {
+        paddingHorizontal: 16,
+        paddingVertical: 4,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    tabText: {
+        fontSize: 11,
+        color: '#64748b',
+        marginTop: 3,
+        fontWeight: '500',
+        textAlign: 'center',
+    },
+    tabTextActive: {
+        color: '#0f766e',
+        fontWeight: '700',
     },
     notificationModalBackdrop: {
         flex: 1,
@@ -613,17 +645,6 @@ const styles = StyleSheet.create({
         color: '#94a3b8',
         marginTop: 8,
     },
-    notificationDeleteButton: {
-        marginTop: 10,
-        alignSelf: 'flex-start',
-        paddingVertical: 6,
-        paddingHorizontal: 10,
-        borderRadius: 999,
-        backgroundColor: 'rgba(239, 68, 68, 0.12)',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginLeft: 0,
-    },
     notificationEmpty: {
         paddingVertical: 40,
         alignItems: 'center',
@@ -632,85 +653,6 @@ const styles = StyleSheet.create({
         color: '#64748b',
         fontSize: 14,
     },
-    headerBottomRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginTop: 14,
-        zIndex: 1,
-    },
-    branchBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 999,
-        backgroundColor: 'rgba(15,23,42,0.18)',
-        gap: 6,
-    },
-    branchText: {color: '#ecfeff', fontSize: 12, fontWeight: '600'},
-    statusPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 999,
-        backgroundColor: 'rgba(255,255,255,0.12)',
-        gap: 6,
-    },
-    statusText: {color: '#ecfeff', fontSize: 12, fontWeight: '600'},
-    contentShell: {flex: 1, marginBottom: 10},
-    tabContent: {flex: 1},
-    tabBarWrap: {
-        paddingHorizontal: 12,
-        paddingBottom: 14,
-        paddingTop: 5,
-    },
-    tabBarContent: {
-        paddingVertical: 4,
-        paddingHorizontal: 2,
-    },
-    tabBar: {
-        flexDirection: 'row',
-        backgroundColor: 'rgba(255,255,255,0.9)',
-        borderRadius: 24,
-        paddingHorizontal: 4,
-        paddingVertical: 6,
-        shadowColor: '#0f172a',
-        shadowOpacity: 0.12,
-        shadowRadius: 16,
-        shadowOffset: {width: 0, height: 10},
-        elevation: 4,
-    },
-    tabItem: {
-        minWidth: 70,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 6,
-        paddingHorizontal: 4,
-    },
-    activeTabIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    inactiveTabIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#f1f5f9',
-    },
-    tabText: {
-        fontSize: 10,
-        color: '#64748b',
-        marginTop: 4,
-        textAlign: 'center',
-    },
-    tabTextActive: {color: '#0f766e', fontWeight: '700'},
     settingsContent: {flexGrow: 1, padding: 18},
     settingsCard: {
         borderRadius: 24,

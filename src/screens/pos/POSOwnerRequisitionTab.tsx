@@ -3,11 +3,12 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
     View,
     StyleSheet,
-    FlatList,
+    ScrollView,
     Modal,
     TextInput,
     TouchableOpacity,
     Alert,
+    RefreshControl,
 } from 'react-native';
 import {Picker} from '@react-native-picker/picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -417,98 +418,119 @@ const POSOwnerRequisitionTab = () => {
             total: items.length,
             pending: items.filter(item => item.status === 'Pending').length,
             approved: items.filter(item => item.status === 'Approved').length,
-            rejected: items.filter(item => item.status === 'Rejected').length,
         }),
         [items],
     );
 
     return (
         <View style={styles.screen}>
-            <View style={styles.summaryCard}>
-                <View style={styles.summaryIcon}>
-                    <MaterialCommunityIcons
-                        name="clipboard-text-outline"
-                        size={22}
-                        color="#0f766e"
+            <ScrollView
+                style={styles.scrollView}
+                contentContainerStyle={styles.scrollContent}
+                stickyHeaderIndices={[1]}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => {
+                            setRefreshing(true);
+                            loadItems();
+                        }}
                     />
-                </View>
-                <View style={{flex: 1}}>
-                    <TextComponent style={styles.summaryLabel}>
-                        Owner requisitions
-                    </TextComponent>
-                    <TextComponent style={styles.summaryText}>
-                        Track requested items and their current status.
-                    </TextComponent>
-                </View>
-                <View style={styles.summaryCountWrap}>
-                    <TextComponent style={styles.summaryCount}>
-                        {statusCounts.total}
-                    </TextComponent>
-                    <TextComponent style={styles.summaryCountLabel}>
-                        records
-                    </TextComponent>
-                </View>
-            </View>
-
-            <View style={styles.metricsRow}>
-                <View style={styles.metricCard}>
-                    <TextComponent style={styles.metricValue}>
-                        {statusCounts.pending}
-                    </TextComponent>
-                    <TextComponent style={styles.metricLabel}>
-                        Pending
-                    </TextComponent>
-                </View>
-                <View style={styles.metricCard}>
-                    <TextComponent
-                        style={[styles.metricValue, {color: '#16a34a'}]}>
-                        {statusCounts.approved}
-                    </TextComponent>
-                    <TextComponent style={styles.metricLabel}>
-                        Approved
-                    </TextComponent>
-                </View>
-                <View style={styles.metricCard}>
-                    <TextComponent
-                        style={[styles.metricValue, {color: '#dc2626'}]}>
-                        {statusCounts.rejected}
-                    </TextComponent>
-                    <TextComponent style={styles.metricLabel}>
-                        Rejected
-                    </TextComponent>
-                </View>
-            </View>
-
-            <TouchableOpacity style={styles.addBtn} onPress={openComposer}>
-                <MaterialCommunityIcons name="plus" size={18} color="#ffffff" />
-                <TextComponent style={styles.addBtnText}>
-                    Add requisition
-                </TextComponent>
-            </TouchableOpacity>
-
-            <FlatList
-                data={items}
-                keyExtractor={item => item.id}
-                contentContainerStyle={styles.listContent}
-                refreshing={refreshing}
-                onRefresh={() => {
-                    setRefreshing(true);
-                    loadItems();
-                }}
-                ListEmptyComponent={
-                    <View style={styles.emptyBox}>
-                        <MaterialCommunityIcons
-                            name="clipboard-off-outline"
-                            size={28}
-                            color="#94a3b8"
-                        />
-                        <TextComponent style={styles.emptyText}>
-                            No owner requisitions recorded yet.
-                        </TextComponent>
+                }>
+                <View style={styles.overviewSection}>
+                    <View style={styles.overviewCard}>
+                        <View style={styles.overviewTop}>
+                            <View style={styles.overviewIconWrap}>
+                                <MaterialCommunityIcons
+                                    name="clipboard-text-outline"
+                                    size={20}
+                                    color="#0f766e"
+                                />
+                            </View>
+                            <View style={{flex: 1}}>
+                                <TextComponent style={styles.overviewTitle}>
+                                    Owner requisitions
+                                </TextComponent>
+                                <TextComponent style={styles.overviewSubtitle}>
+                                    Track requested items and their current status
+                                </TextComponent>
+                            </View>
+                        </View>
+                        <View style={styles.metricsStrip}>
+                            <View style={styles.metricItem}>
+                                <TextComponent style={styles.metricNumber}>
+                                    {statusCounts.total}
+                                </TextComponent>
+                                <TextComponent style={styles.metricLabel}>
+                                    Total
+                                </TextComponent>
+                            </View>
+                            <View style={styles.metricDivider} />
+                            <View style={styles.metricItem}>
+                                <TextComponent
+                                    style={[styles.metricNumber, {color: '#d97706'}]}>
+                                    {statusCounts.pending}
+                                </TextComponent>
+                                <TextComponent style={styles.metricLabel}>
+                                    Pending
+                                </TextComponent>
+                            </View>
+                            <View style={styles.metricDivider} />
+                            <View style={styles.metricItem}>
+                                <TextComponent
+                                    style={[styles.metricNumber, {color: '#16a34a'}]}>
+                                    {statusCounts.approved}
+                                </TextComponent>
+                                <TextComponent style={styles.metricLabel}>
+                                    Approved
+                                </TextComponent>
+                            </View>
+                        </View>
                     </View>
-                }
-                renderItem={({item}) => (
-                    <View style={styles.itemCard}>
+                </View>
+
+                <View style={styles.stickyBar}>
+                    <View style={styles.headingRow}>
+                        <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
+                            <TextComponent style={styles.sectionHeading}>
+                                Request Records
+                            </TextComponent>
+                            <View style={styles.countBadge}>
+                                <TextComponent style={styles.countBadgeText}>
+                                    {items.length} {items.length === 1 ? 'record' : 'records'}
+                                </TextComponent>
+                            </View>
+                        </View>
+                    </View>
+                    <TouchableOpacity
+                        style={styles.addBtn}
+                        onPress={openComposer}
+                        activeOpacity={0.85}>
+                        <MaterialCommunityIcons name="plus" size={18} color="#ffffff" />
+                        <TextComponent style={styles.addBtnText}>
+                            Add requisition
+                        </TextComponent>
+                    </TouchableOpacity>
+                </View>
+
+                <View style={styles.itemsContainer}>
+                    {items.length === 0 ? (
+                        <View style={styles.emptyBox}>
+                            <MaterialCommunityIcons
+                                name="clipboard-off-outline"
+                                size={36}
+                                color="#94a3b8"
+                            />
+                            <TextComponent style={styles.emptyTitle}>
+                                No requisitions recorded yet
+                            </TextComponent>
+                            <TextComponent style={styles.emptyText}>
+                                Use "+ Add requisition" to create a request.
+                            </TextComponent>
+                        </View>
+                    ) : items.map(item => (
+                    <View key={item.id} style={styles.itemCard}>
                         <View style={styles.itemTopRow}>
                             <View style={styles.itemBadge}>
                                 <MaterialCommunityIcons
@@ -621,8 +643,9 @@ const POSOwnerRequisitionTab = () => {
                             Created: {formatDateTime(item.created_at)}
                         </TextComponent>
                     </View>
-                )}
-            />
+                    ))}
+                </View>
+            </ScrollView>
 
             {modalVisible && <Modal
                 visible
@@ -850,6 +873,93 @@ const POSOwnerRequisitionTab = () => {
 
 const styles = StyleSheet.create({
     screen: {flex: 1, backgroundColor: '#f8fafc'},
+    scrollView: {flex: 1},
+    scrollContent: {flexGrow: 1},
+    overviewSection: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 4,
+        backgroundColor: '#ffffff',
+    },
+    overviewCard: {
+        backgroundColor: '#ffffff',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
+        padding: 14,
+        shadowColor: '#0f172a',
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        shadowOffset: {width: 0, height: 2},
+        elevation: 1,
+    },
+    overviewTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 12,
+    },
+    overviewIconWrap: {
+        width: 38,
+        height: 38,
+        borderRadius: 12,
+        backgroundColor: '#ccfbf1',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    overviewTitle: {fontSize: 15, fontWeight: '800', color: '#0f172a'},
+    overviewSubtitle: {fontSize: 12, color: '#64748b', marginTop: 1},
+    metricsStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-around',
+        backgroundColor: '#f8fafc',
+        borderRadius: 12,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderColor: '#f1f5f9',
+    },
+    metricItem: {flex: 1, alignItems: 'center'},
+    metricNumber: {fontSize: 18, fontWeight: '800', color: '#0f766e'},
+    metricDivider: {width: 1, height: 24, backgroundColor: '#e2e8f0'},
+    stickyBar: {
+        backgroundColor: '#ffffff',
+        borderBottomWidth: 1,
+        borderBottomColor: '#f1f5f9',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 10,
+        elevation: 3,
+        shadowColor: '#0f172a',
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+        shadowOffset: {width: 0, height: 2},
+    },
+    headingRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 8,
+    },
+    sectionHeading: {fontSize: 16, fontWeight: '800', color: '#0f172a'},
+    countBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 10,
+        backgroundColor: '#ccfbf1',
+    },
+    countBadgeText: {fontSize: 12, fontWeight: '700', color: '#0f766e'},
+    itemsContainer: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 24,
+    },
+    emptyTitle: {
+        marginTop: 12,
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#0f172a',
+    },
     summaryCard: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -926,21 +1036,23 @@ const styles = StyleSheet.create({
     emptyText: {marginTop: 8, color: '#64748b', textAlign: 'center'},
     itemCard: {
         marginBottom: 12,
-        borderRadius: 20,
+        borderRadius: 16,
         padding: 14,
         backgroundColor: '#ffffff',
+        borderWidth: 1,
+        borderColor: '#a7f3d0',
         shadowColor: '#0f172a',
-        shadowOpacity: 0.06,
-        shadowRadius: 10,
-        shadowOffset: {width: 0, height: 5},
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        shadowOffset: {width: 0, height: 2},
         elevation: 2,
     },
     itemTopRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 10},
     itemBadge: {
         width: 36,
         height: 36,
-        borderRadius: 18,
-        backgroundColor: '#ecfeff',
+        borderRadius: 10,
+        backgroundColor: '#ccfbf1',
         alignItems: 'center',
         justifyContent: 'center',
     },

@@ -46,5 +46,44 @@ export const BORDER_STYLE = StyleSheet.create({
   },
 });
 
-// Ibilin din ang imong existing STATUS, FAILED_OPTIONS,
-// ug VERSIONS exports sa ubos.
+// ========================================
+// STATUS
+// ========================================
+
+export const STATUS = [
+  {key: 'unassigned', value: 'Unassigned', color: '#d3d3d3'},
+  {key: 'pending', value: 'Pending', color: '#ffa500'},
+  {key: 'declined', value: 'Declined', color: '#ff4500'},
+  {key: 'accepted', value: 'Accepted', color: '#32cd32'},
+  {key: 'waiting-pickup', value: 'Waiting For Pickup', color: '#2196F3'},
+  {key: 'picked-up', value: 'Picked Up', color: '#1e90ff'},
+  {key: 'laundering', value: 'Laundering', color: '#4682b4'},
+  {key: 'waiting-delivery', value: 'Waiting For Delivery', color: '#ff69b4'},
+  {key: 'delivered', value: 'Delivered', color: '#7cfc00'},
+  {key: 'for-pickup', value: 'For Pick Up', color: '#ff9800'},
+  {key: 'completed', value: 'Completed', color: '#8BC34A'},
+  {key: 'cancelled', value: 'Cancelled', color: '#ff0000'},
+  {key: 'for-delivery', value: 'For Delivery', color: '#ff9800'},
+];
+
+// ========================================
+// FAILED DELIVERY OPTIONS
+// ========================================
+
+export const FAILED_OPTIONS = [
+  {id: 1, title: 'Customer Cannot Be Reached'},
+  {id: 2, title: 'Incorrect Address'},
+  {id: 3, title: 'Customer Refused Delivery'},
+  {id: 4, title: 'Order Cancelled by Customer'},
+  {id: 5, title: 'Package Damaged'},
+  {id: 6, title: 'Delivery Rescheduled by Customer'},
+  {id: 7, title: 'Unable to Access Delivery Location'},
+  {id: 8, title: 'Weather Delay'},
+  {id: 9, title: 'Payment Issues'},
+];
+
+// ========================================
+// VERSION
+// ========================================
+
+export const VERSIONS = 'Version 1.0.3';

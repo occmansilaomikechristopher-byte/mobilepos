@@ -1,5 +1,5 @@
 export const CASHIER_TABS = [
-    {label: 'POS', icon: 'point-of-sale'},
+    {label: 'POS', icon: 'cart-outline'},
     {label: 'Products', icon: 'cube-outline'},
     {label: 'Inventory', icon: 'warehouse'},
     {label: 'Sales', icon: 'clipboard-text-outline'},
@@ -16,7 +16,7 @@ const DAMAGE_TAB = {label: 'Damage', icon: 'alert-outline'};
 const COLLECTIONS_TAB = {label: 'Collections', icon: 'cash-multiple'};
 
 export const NON_CASHIER_TABS = [
-    {label: 'POS', icon: 'point-of-sale'},
+    {label: 'POS', icon: 'cart-outline'},
     {label: 'Products', icon: 'cube-outline'},
     {label: 'Inventory', icon: 'warehouse'},
     {label: 'Sales', icon: 'clipboard-text-outline'},

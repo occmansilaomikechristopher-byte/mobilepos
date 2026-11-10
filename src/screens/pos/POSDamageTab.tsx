@@ -3,12 +3,14 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {
     View,
     StyleSheet,
-    FlatList,
+    ScrollView,
     Image,
     Modal,
     TextInput,
     TouchableOpacity,
     Alert,
+    RefreshControl,
+    Platform,
 } from 'react-native';
 import {Picker} from '@react-native-picker/picker';
 import DocumentPicker from 'react-native-document-picker';
@@ -31,11 +33,7 @@ const formatDateTime = value => {
     if (!value) return 'Date unavailable';
 
     const rawValue = String(value);
-    // MySQL returns `YYYY-MM-DD HH:mm:ss`, which Android does not parse
-    // consistently unless the separator is converted to ISO format.
     const normalizedValue = rawValue.includes(' ') && !rawValue.includes('T')
-        // Damage timestamps come from MySQL in UTC. The trailing Z lets
-        // Android convert them to the device's local timezone.
         ? `${rawValue.replace(' ', 'T')}Z`
         : rawValue;
     const date = new Date(normalizedValue);
@@ -48,7 +46,6 @@ const formatDateTime = value => {
         day: 'numeric',
         hour: 'numeric',
         minute: '2-digit',
-        second: '2-digit',
     });
 };
 
@@ -84,13 +81,9 @@ const POSDamageTab = ({onStockChanged}) => {
                 id: String(item.server_id),
                 reason: item.description || 'No reason provided',
             }));
-            // The database is the source of truth. Never re-add local records
-            // that are missing from the server response.
             setItems(historyItems);
             await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(historyItems));
         } catch (error) {
-            // A cached item cannot be treated as a database record when the
-            // server cannot confirm it, so do not display stale local damage.
             console.error('Failed to load damage history:', error);
             setItems([]);
             await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([]));
@@ -189,8 +182,6 @@ const POSDamageTab = ({onStockChanged}) => {
             const fallbackCashierId = await AsyncStorage.getItem('user_id');
             const cashierId = Number(storedCashierId || fallbackCashierId) || 0;
 
-            // Older sessions may have the branch name but not its numeric ID.
-            // Resolve the ID before submitting the damage record.
             if (branchId <= 0) {
                 const storedBranchName = (
                     (await AsyncStorage.getItem('branch_name')) ||
@@ -237,8 +228,6 @@ const POSDamageTab = ({onStockChanged}) => {
                 if (Number(result.branch_id) > 0) {
                     await AsyncStorage.setItem('branch_id', String(result.branch_id));
                 }
-                // Reload the confirmed database row instead of keeping an
-                // optimistic local-only record in the Damage tab.
                 await loadItems();
                 onStockChanged?.();
                 setSuccessMessage(result.message || 'Damage item saved successfully.');
@@ -384,153 +373,261 @@ const POSDamageTab = ({onStockChanged}) => {
         setPictureModalVisible(true);
     };
 
-    return (
-        <View style={styles.screen}>
-            <View style={styles.summaryCard}>
-                <View style={styles.summaryIcon}>
-                    <MaterialCommunityIcons
-                        name="alert-octagon-outline"
-                        size={22}
-                        color="#0f766e"
-                    />
-                </View>
-                <View style={{flex: 1}}>
-                    <TextComponent style={styles.summaryLabel}>
-                        Manage damaged items
-                    </TextComponent>
-                    <TextComponent style={styles.summaryText}>
-                        Track damaged items reported by the cashier.
-                    </TextComponent>
-                </View>
-                <View style={styles.summaryCountWrap}>
-                    <TextComponent style={styles.summaryCount}>
-                        {items.length}
-                    </TextComponent>
-                    <TextComponent style={styles.summaryCountLabel}>
-                        records
-                    </TextComponent>
-                </View>
-            </View>
+    const renderItemCard = item => {
+        const isFixed = item.status === 'Approved' || item.status === 'Resolved';
+        const imageUri = getImageUri(item.image_path);
 
-            <View style={styles.metricsRow}>
-                <View style={styles.metricCard}>
-                    <TextComponent style={styles.metricValue}>
-                        {damageCounts.total}
-                    </TextComponent>
-                    <TextComponent style={styles.metricLabel}>
-                        Total
-                    </TextComponent>
-                </View>
-                <View style={styles.metricCard}>
-                    <TextComponent style={[styles.metricValue, {color: '#d97706'}]}>
-                        {damageCounts.pending}
-                    </TextComponent>
-                    <TextComponent style={styles.metricLabel}>
-                        Pending
-                    </TextComponent>
-                </View>
-                <View style={styles.metricCard}>
-                    <TextComponent style={[styles.metricValue, {color: '#16a34a'}]}>
-                        {damageCounts.fixed}
-                    </TextComponent>
-                    <TextComponent style={styles.metricLabel}>
-                        Fixed
-                    </TextComponent>
-                </View>
-            </View>
-
-            <TouchableOpacity style={styles.addBtn} onPress={openComposer}>
-                <MaterialCommunityIcons name="plus" size={18} color="#ffffff" />
-                <TextComponent style={styles.addBtnText}>
-                    Add damaged item
-                </TextComponent>
-            </TouchableOpacity>
-
-            <FlatList
-                data={items}
-                keyExtractor={item => item.id}
-                contentContainerStyle={styles.listContent}
-                ListEmptyComponent={
-                    <View style={styles.emptyBox}>
+        return (
+            <View key={item.id} style={styles.itemCard}>
+                {/* Header row: Icon, Name, Qty, Status Pill & Delete Button */}
+                <View style={styles.itemTopRow}>
+                    <View style={styles.itemBadge}>
                         <MaterialCommunityIcons
-                            name="package-variant-closed"
-                            size={28}
-                            color="#94a3b8"
+                            name="cube-off-outline"
+                            size={18}
+                            color="#0f766e"
                         />
-                        <TextComponent style={styles.emptyText}>
-                            No damaged items logged yet.
+                    </View>
+                    <View style={{flex: 1}}>
+                        <TextComponent style={styles.itemName}>
+                            {item.item_name}
+                        </TextComponent>
+                        <View style={styles.metaRow}>
+                            <View style={styles.qtyBadge}>
+                                <TextComponent style={styles.qtyText}>
+                                    Qty: {item.quantity}
+                                </TextComponent>
+                            </View>
+                            <TextComponent style={styles.metaDot}>•</TextComponent>
+                            <TextComponent style={styles.metaDate}>
+                                {formatDateTime(item.created_at)}
+                            </TextComponent>
+                        </View>
+                    </View>
+                    <View style={styles.cardTopActions}>
+                        <View
+                            style={[
+                                styles.statusPill,
+                                isFixed ? styles.statusPillFixed : styles.statusPillPending,
+                            ]}>
+                            <View
+                                style={[
+                                    styles.statusDot,
+                                    isFixed ? styles.statusDotFixed : styles.statusDotPending,
+                                ]}
+                            />
+                            <TextComponent
+                                style={[
+                                    styles.statusPillText,
+                                    isFixed ? styles.statusTextFixed : styles.statusTextPending,
+                                ]}>
+                                {isFixed ? 'Fixed' : 'Pending'}
+                            </TextComponent>
+                        </View>
+                        <TouchableOpacity
+                            style={styles.deleteBtn}
+                            onPress={() => confirmDeleteItem(item.id)}
+                            activeOpacity={0.7}>
+                            <MaterialCommunityIcons
+                                name="trash-can-outline"
+                                size={18}
+                                color="#ef4444"
+                            />
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
+                {/* Cashier & Reason block */}
+                <View style={styles.reasonBox}>
+                    <View style={styles.cashierRow}>
+                        <MaterialCommunityIcons
+                            name="account-outline"
+                            size={14}
+                            color="#64748b"
+                        />
+                        <TextComponent style={styles.cashierText}>
+                            Reported by: {item.cashier_name || 'Cashier'}
                         </TextComponent>
                     </View>
-                }
-                renderItem={({item}) => (
-                    <View style={styles.itemCard}>
-                        <View style={styles.itemTopRow}>
-                            <View style={styles.itemBadge}>
-                                <MaterialCommunityIcons
-                                    name="cube-off-outline"
-                                    size={16}
-                                    color="#0f766e"
-                                />
-                            </View>
-                            <View style={{flex: 1}}>
-                                <TextComponent style={styles.itemName}>
-                                    {item.item_name}
-                                </TextComponent>
-                                <TextComponent style={styles.itemMeta}>
-                                    Qty: {item.quantity} • Created: {formatDateTime(item.created_at)}
-                                </TextComponent>
-                                <TextComponent style={styles.itemMeta}>
-                                    Cashier: {item.cashier_name || 'Unknown cashier'}
-                                </TextComponent>
-                            </View>
-                        </View>
+                    <View style={styles.reasonContentRow}>
                         <TextComponent style={styles.reasonLabel}>
-                            Reason
+                            Reason:
                         </TextComponent>
                         <TextComponent style={styles.reasonText}>
                             {item.reason}
                         </TextComponent>
-                        {getImageUri(item.image_path) && (
-                            <TouchableOpacity
-                                activeOpacity={0.85}
-                                onPress={() => openPicturePreview(item.image_path)}>
-                                <Image
-                                    source={{uri: getImageUri(item.image_path)}}
-                                    style={styles.damageImage}
-                                    resizeMode="cover"
-                                />
-                                <TextComponent style={styles.pictureHint}>
-                                    Tap to view picture
-                                </TextComponent>
-                            </TouchableOpacity>
-                        )}
-                        <View style={styles.itemActions}>
-                            <TextComponent style={styles.statusText}>
-                                Status: {item.status === 'Approved' || item.status === 'Resolved' ? 'Fixed' : 'Pending'}
+                    </View>
+                </View>
+
+                {/* Picture Preview Thumbnail if attached */}
+                {imageUri && (
+                    <TouchableOpacity
+                        style={styles.imageWrapper}
+                        activeOpacity={0.88}
+                        onPress={() => openPicturePreview(item.image_path)}>
+                        <Image
+                            source={{uri: imageUri}}
+                            style={styles.damageImage}
+                            resizeMode="cover"
+                        />
+                        <View style={styles.pictureOverlayBadge}>
+                            <MaterialCommunityIcons
+                                name="camera-outline"
+                                size={13}
+                                color="#ffffff"
+                            />
+                            <TextComponent style={styles.pictureHint}>
+                                View picture
                             </TextComponent>
-                            {item.status !== 'Approved' && item.status !== 'Resolved' && (
-                                <TouchableOpacity
-                                    style={styles.fixedBtn}
-                                    onPress={() => markAsFixed(item)}
-                                    disabled={fixingId === item.id}
-                                    activeOpacity={0.7}>
-                                    <MaterialCommunityIcons
-                                        name={fixingId === item.id ? 'loading' : 'check-circle-outline'}
-                                        size={16}
-                                        color="#0f766e"
-                                    />
-                                    <TextComponent style={styles.fixedBtnText}>
-                                        {fixingId === item.id ? 'Fixing...' : 'Fix damage'}
-                                    </TextComponent>
-                                </TouchableOpacity>
-                            )}
+                        </View>
+                    </TouchableOpacity>
+                )}
+
+                {/* Fix Damage Button if not yet fixed */}
+                {!isFixed && (
+                    <TouchableOpacity
+                        style={styles.fixedBtn}
+                        onPress={() => markAsFixed(item)}
+                        disabled={fixingId === item.id}
+                        activeOpacity={0.8}>
+                        <MaterialCommunityIcons
+                            name={fixingId === item.id ? 'loading' : 'check-circle-outline'}
+                            size={18}
+                            color="#0f766e"
+                        />
+                        <TextComponent style={styles.fixedBtnText}>
+                            {fixingId === item.id ? 'Updating...' : 'Mark as Fixed'}
+                        </TextComponent>
+                    </TouchableOpacity>
+                )}
+            </View>
+        );
+    };
+
+    return (
+        <View style={styles.screen}>
+            <ScrollView
+                style={styles.scrollView}
+                contentContainerStyle={styles.scrollContent}
+                stickyHeaderIndices={[1]}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={handleRefresh}
+                    />
+                }>
+                {/* Child 0: Sleek Overview & 3-Metric Cards */}
+                <View style={styles.overviewSection}>
+                    <View style={styles.overviewCard}>
+                        <View style={styles.overviewTop}>
+                            <View style={styles.overviewIconWrap}>
+                                <MaterialCommunityIcons
+                                    name="alert-octagon-outline"
+                                    size={20}
+                                    color="#0f766e"
+                                />
+                            </View>
+                            <View style={{flex: 1}}>
+                                <TextComponent style={styles.overviewTitle}>
+                                    Damaged Items Overview
+                                </TextComponent>
+                                <TextComponent style={styles.overviewSubtitle}>
+                                    Track, report and resolve branch damages
+                                </TextComponent>
+                            </View>
+                        </View>
+                        <View style={styles.metricsStrip}>
+                            <View style={styles.metricItem}>
+                                <TextComponent style={styles.metricNumber}>
+                                    {damageCounts.total}
+                                </TextComponent>
+                                <TextComponent style={styles.metricLabel}>
+                                    Total
+                                </TextComponent>
+                            </View>
+                            <View style={styles.metricDivider} />
+                            <View style={styles.metricItem}>
+                                <TextComponent
+                                    style={[
+                                        styles.metricNumber,
+                                        {color: '#d97706'},
+                                    ]}>
+                                    {damageCounts.pending}
+                                </TextComponent>
+                                <TextComponent style={styles.metricLabel}>
+                                    Pending
+                                </TextComponent>
+                            </View>
+                            <View style={styles.metricDivider} />
+                            <View style={styles.metricItem}>
+                                <TextComponent
+                                    style={[
+                                        styles.metricNumber,
+                                        {color: '#16a34a'},
+                                    ]}>
+                                    {damageCounts.fixed}
+                                </TextComponent>
+                                <TextComponent style={styles.metricLabel}>
+                                    Fixed
+                                </TextComponent>
+                            </View>
                         </View>
                     </View>
-                )}
-                refreshing={refreshing}
-                onRefresh={handleRefresh}
-            />
+                </View>
 
+                {/* Child 1: Sticky Action Bar - Sticks to the very top when scrolling down! */}
+                <View style={styles.stickyBar}>
+                    <View style={styles.headingRow}>
+                        <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
+                            <TextComponent style={styles.sectionHeading}>
+                                Damage Records
+                            </TextComponent>
+                            <View style={styles.countBadge}>
+                                <TextComponent style={styles.countBadgeText}>
+                                    {items.length} {items.length === 1 ? 'record' : 'records'}
+                                </TextComponent>
+                            </View>
+                        </View>
+                    </View>
+                    <TouchableOpacity
+                        style={styles.addBtn}
+                        onPress={openComposer}
+                        activeOpacity={0.85}>
+                        <MaterialCommunityIcons
+                            name="plus"
+                            size={18}
+                            color="#ffffff"
+                        />
+                        <TextComponent style={styles.addBtnText}>
+                            Add damaged item
+                        </TextComponent>
+                    </TouchableOpacity>
+                </View>
+
+                {/* Child 2: Items List Container */}
+                <View style={styles.itemsContainer}>
+                    {items.length === 0 ? (
+                        <View style={styles.emptyBox}>
+                            <MaterialCommunityIcons
+                                name="package-variant-closed"
+                                size={36}
+                                color="#94a3b8"
+                            />
+                            <TextComponent style={styles.emptyTitle}>
+                                No damaged items logged yet
+                            </TextComponent>
+                            <TextComponent style={styles.emptyText}>
+                                Use "+ Add damaged item" to report a broken or damaged item.
+                            </TextComponent>
+                        </View>
+                    ) : (
+                        items.map(item => renderItemCard(item))
+                    )}
+                </View>
+            </ScrollView>
+
+            {/* Composer / Add Damage Item Modal */}
             <Modal visible={modalVisible} animationType="slide" transparent>
                 <View style={styles.modalBackdrop}>
                     <View style={styles.modalBox}>
@@ -539,11 +636,12 @@ const POSDamageTab = ({onStockChanged}) => {
                                 Add damaged item
                             </TextComponent>
                             <TouchableOpacity
+                                style={styles.modalCloseBtn}
                                 onPress={() => setModalVisible(false)}>
                                 <MaterialCommunityIcons
                                     name="close"
-                                    size={22}
-                                    color="#0f172a"
+                                    size={20}
+                                    color="#64748b"
                                 />
                             </TouchableOpacity>
                         </View>
@@ -598,37 +696,49 @@ const POSDamageTab = ({onStockChanged}) => {
                                 style={styles.input}
                             />
                         )}
-                        <TextInput
-                            placeholder="Quantity"
-                            placeholderTextColor="#94a3b8"
-                            keyboardType="numeric"
-                            value={form.quantity}
-                            onChangeText={text =>
-                                setForm(prev => ({...prev, quantity: text}))
-                            }
-                            style={styles.input}
-                        />
-                        <TextInput
-                            placeholder="Reason"
-                            placeholderTextColor="#94a3b8"
-                            multiline
-                            value={form.reason}
-                            onChangeText={text =>
-                                setForm(prev => ({...prev, reason: text}))
-                            }
-                            style={[styles.input, styles.textArea]}
-                        />
+                        <View style={styles.inputWrap}>
+                            <TextComponent style={styles.label}>
+                                Quantity
+                            </TextComponent>
+                            <TextInput
+                                placeholder="Quantity"
+                                placeholderTextColor="#94a3b8"
+                                keyboardType="numeric"
+                                value={form.quantity}
+                                onChangeText={text =>
+                                    setForm(prev => ({...prev, quantity: text}))
+                                }
+                                style={styles.input}
+                            />
+                        </View>
+                        <View style={styles.inputWrap}>
+                            <TextComponent style={styles.label}>
+                                Reason for damage
+                            </TextComponent>
+                            <TextInput
+                                placeholder="Explain damage (e.g. cracked during transit, scratched)"
+                                placeholderTextColor="#94a3b8"
+                                multiline
+                                numberOfLines={3}
+                                value={form.reason}
+                                onChangeText={text =>
+                                    setForm(prev => ({...prev, reason: text}))
+                                }
+                                style={[styles.input, styles.textArea]}
+                            />
+                        </View>
 
                         <TouchableOpacity
                             style={styles.pictureBtn}
-                            onPress={pickDamageImage}>
+                            onPress={pickDamageImage}
+                            activeOpacity={0.8}>
                             <MaterialCommunityIcons
                                 name="camera-plus-outline"
                                 size={18}
                                 color="#0f766e"
                             />
                             <TextComponent style={styles.pictureBtnText}>
-                                {form.image ? 'Change damage picture' : 'Add damage picture'}
+                                {form.image ? 'Change damage picture' : 'Attach damage picture'}
                             </TextComponent>
                         </TouchableOpacity>
                         {form.image?.uri && (
@@ -641,18 +751,27 @@ const POSDamageTab = ({onStockChanged}) => {
 
                         <TouchableOpacity
                             style={styles.saveBtn}
-                            onPress={saveItem}>
+                            onPress={saveItem}
+                            activeOpacity={0.85}>
                             <TextComponent style={styles.saveBtnText}>
-                                Save item
+                                Save damaged item
                             </TextComponent>
                         </TouchableOpacity>
                     </View>
                 </View>
             </Modal>
 
+            {/* Success Modal */}
             <Modal visible={successModalVisible} animationType="fade" transparent>
                 <View style={styles.successModalBackdrop}>
                     <View style={styles.successModalBox}>
+                        <View style={styles.successIconWrap}>
+                            <MaterialCommunityIcons
+                                name="check-circle"
+                                size={40}
+                                color="#16a34a"
+                            />
+                        </View>
                         <TextComponent style={styles.successModalTitle}>
                             Success
                         </TextComponent>
@@ -661,7 +780,8 @@ const POSDamageTab = ({onStockChanged}) => {
                         </TextComponent>
                         <TouchableOpacity
                             style={styles.successModalButton}
-                            onPress={() => setSuccessModalVisible(false)}>
+                            onPress={() => setSuccessModalVisible(false)}
+                            activeOpacity={0.85}>
                             <TextComponent style={styles.successModalButtonText}>
                                 OK
                             </TextComponent>
@@ -670,6 +790,7 @@ const POSDamageTab = ({onStockChanged}) => {
                 </View>
             </Modal>
 
+            {/* Full Picture Preview Modal */}
             <Modal
                 visible={pictureModalVisible}
                 animationType="fade"
@@ -679,7 +800,7 @@ const POSDamageTab = ({onStockChanged}) => {
                     <View style={styles.pictureModalBox}>
                         <View style={styles.pictureModalHeader}>
                             <TextComponent style={styles.pictureModalTitle}>
-                                Damage picture
+                                Damage Picture
                             </TextComponent>
                             <TouchableOpacity
                                 onPress={() => setPictureModalVisible(false)}
@@ -702,26 +823,36 @@ const POSDamageTab = ({onStockChanged}) => {
                 </View>
             </Modal>
 
+            {/* Delete Confirmation Modal */}
             <Modal visible={deleteModalVisible} animationType="fade" transparent>
                 <View style={styles.successModalBackdrop}>
                     <View style={styles.deleteModalBox}>
+                        <View style={styles.deleteIconWrap}>
+                            <MaterialCommunityIcons
+                                name="alert-circle-outline"
+                                size={38}
+                                color="#ef4444"
+                            />
+                        </View>
                         <TextComponent style={styles.successModalTitle}>
                             Confirm Delete
                         </TextComponent>
                         <TextComponent style={styles.successModalText}>
-                            Are you sure you want to remove this damaged item?
+                            Are you sure you want to remove this damaged item record?
                         </TextComponent>
                         <View style={styles.deleteModalActions}>
                             <TouchableOpacity
                                 style={[styles.deleteModalButton, styles.cancelButton]}
-                                onPress={cancelDelete}>
+                                onPress={cancelDelete}
+                                activeOpacity={0.8}>
                                 <TextComponent style={styles.cancelButtonText}>
                                     Cancel
                                 </TextComponent>
                             </TouchableOpacity>
                             <TouchableOpacity
                                 style={[styles.deleteModalButton, styles.confirmButton]}
-                                onPress={handleDeleteConfirmed}>
+                                onPress={handleDeleteConfirmed}
+                                activeOpacity={0.8}>
                                 <TextComponent style={styles.confirmButtonText}>
                                     Delete
                                 </TextComponent>
@@ -735,223 +866,360 @@ const POSDamageTab = ({onStockChanged}) => {
 };
 
 const styles = StyleSheet.create({
-    screen: {flex: 1, backgroundColor: '#f8fafc'},
-    summaryCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginHorizontal: 16,
-        marginTop: 14,
-        padding: 16,
-        borderRadius: 22,
+    screen: {flex: 1, backgroundColor: '#ffffff'},
+    scrollView: {flex: 1},
+    scrollContent: {flexGrow: 1},
+
+    // Overview Section
+    overviewSection: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 4,
         backgroundColor: '#ffffff',
-        shadowColor: '#0f172a',
-        shadowOpacity: 0.07,
-        shadowRadius: 12,
-        shadowOffset: {width: 0, height: 6},
-        elevation: 2,
-        gap: 12,
     },
-    summaryIcon: {
-        width: 46,
-        height: 46,
-        borderRadius: 23,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#ecfeff',
-    },
-    summaryLabel: {fontSize: 16, fontWeight: '800', color: '#0f172a'},
-    summaryText: {fontSize: 12, color: '#64748b', marginTop: 4, lineHeight: 18},
-    summaryCountWrap: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        minWidth: 64,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderRadius: 18,
-        backgroundColor: '#f0fdfa',
-    },
-    summaryCount: {fontSize: 20, fontWeight: '800', color: '#0f766e'},
-    summaryCountLabel: {fontSize: 11, color: '#0f766e', fontWeight: '700'},
-    metricsRow: {
-        flexDirection: 'row',
-        marginHorizontal: 16,
-        marginTop: 12,
-        gap: 12,
-    },
-    metricCard: {
-        flex: 1,
+    overviewCard: {
+        backgroundColor: '#ffffff',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
         padding: 14,
-        borderRadius: 18,
-        backgroundColor: '#ffffff',
+        shadowColor: '#0f172a',
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        shadowOffset: {width: 0, height: 2},
+        elevation: 1,
+    },
+    overviewTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 12,
+    },
+    overviewIconWrap: {
+        width: 38,
+        height: 38,
+        borderRadius: 12,
+        backgroundColor: '#ccfbf1',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    overviewTitle: {
+        fontSize: 15,
+        fontWeight: '800',
+        color: '#0f172a',
+    },
+    overviewSubtitle: {
+        fontSize: 12,
+        color: '#64748b',
+        marginTop: 1,
+    },
+    metricsStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-around',
+        backgroundColor: '#f8fafc',
+        borderRadius: 12,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderColor: '#f1f5f9',
+    },
+    metricItem: {
+        flex: 1,
         alignItems: 'center',
     },
-    metricValue: {fontSize: 18, fontWeight: '800', color: '#0f172a'},
-    metricLabel: {fontSize: 11, color: '#64748b', marginTop: 4},
+    metricNumber: {
+        fontSize: 18,
+        fontWeight: '800',
+        color: '#0f766e',
+    },
+    metricLabel: {
+        fontSize: 11,
+        color: '#64748b',
+        marginTop: 2,
+        fontWeight: '600',
+    },
+    metricDivider: {
+        width: 1,
+        height: 24,
+        backgroundColor: '#e2e8f0',
+    },
+
+    // Sticky Action Bar
+    stickyBar: {
+        backgroundColor: '#ffffff',
+        borderBottomWidth: 1,
+        borderBottomColor: '#f1f5f9',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 10,
+        zIndex: 10,
+        elevation: 3,
+        shadowColor: '#0f172a',
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+        shadowOffset: {width: 0, height: 2},
+    },
+    headingRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 8,
+    },
+    sectionHeading: {
+        fontSize: 16,
+        fontWeight: '800',
+        color: '#0f172a',
+    },
+    countBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 10,
+        backgroundColor: '#ccfbf1',
+    },
+    countBadgeText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#0f766e',
+    },
     addBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginHorizontal: 16,
-        marginTop: 12,
-        marginBottom: 8,
-        paddingVertical: 13,
-        borderRadius: 18,
         backgroundColor: '#0f766e',
-        gap: 8,
+        borderRadius: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 16,
+        gap: 6,
+        width: '100%',
     },
-    addBtnText: {color: '#ffffff', fontWeight: '800', fontSize: 14},
-    listContent: {paddingHorizontal: 16, paddingBottom: 20, paddingTop: 6},
+    addBtnText: {
+        color: '#ffffff',
+        fontWeight: '700',
+        fontSize: 14,
+    },
+
+    // Items List Container
+    itemsContainer: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 24,
+    },
     emptyBox: {
-        marginTop: 32,
+        marginTop: 36,
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 24,
-        borderRadius: 20,
-        backgroundColor: '#ffffff',
+        padding: 30,
+        borderRadius: 16,
+        backgroundColor: '#f8fafc',
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
     },
-    emptyText: {marginTop: 8, color: '#64748b', textAlign: 'center'},
+    emptyTitle: {
+        marginTop: 12,
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#0f172a',
+    },
+    emptyText: {
+        marginTop: 4,
+        color: '#64748b',
+        fontSize: 13,
+        textAlign: 'center',
+    },
+
+    // Item Card
     itemCard: {
-        marginBottom: 12,
-        borderRadius: 20,
-        padding: 14,
         backgroundColor: '#ffffff',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#a7f3d0',
+        padding: 14,
+        marginBottom: 12,
         shadowColor: '#0f172a',
-        shadowOpacity: 0.06,
-        shadowRadius: 10,
-        shadowOffset: {width: 0, height: 5},
-        elevation: 2,
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        shadowOffset: {width: 0, height: 2},
+        elevation: 1,
     },
-    itemTopRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 10},
+    itemTopRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+    },
     itemBadge: {
         width: 36,
         height: 36,
-        borderRadius: 18,
-        backgroundColor: '#ecfeff',
+        borderRadius: 10,
+        backgroundColor: '#ccfbf1',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    itemName: {fontSize: 15, fontWeight: '800', color: '#0f172a'},
-    itemMeta: {fontSize: 12, color: '#64748b', marginTop: 3},
-    damageImage: {
-        width: '100%',
-        height: 150,
-        borderRadius: 12,
+    itemName: {
+        fontSize: 15,
+        fontWeight: '800',
+        color: '#0f172a',
+    },
+    metaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 3,
+        gap: 4,
+    },
+    qtyBadge: {
+        backgroundColor: '#f1f5f9',
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 6,
+    },
+    qtyText: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: '#0f766e',
+    },
+    metaDot: {
+        fontSize: 12,
+        color: '#94a3b8',
+    },
+    metaDate: {
+        fontSize: 11,
+        color: '#64748b',
+    },
+    cardTopActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    statusPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 999,
+        gap: 5,
+    },
+    statusPillPending: {
+        backgroundColor: '#fef3c7',
+    },
+    statusPillFixed: {
+        backgroundColor: '#dcfce7',
+    },
+    statusDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+    },
+    statusDotPending: {
+        backgroundColor: '#d97706',
+    },
+    statusDotFixed: {
+        backgroundColor: '#16a34a',
+    },
+    statusPillText: {
+        fontSize: 11,
+        fontWeight: '700',
+    },
+    statusTextPending: {
+        color: '#b45309',
+    },
+    statusTextFixed: {
+        color: '#15803d',
+    },
+    deleteBtn: {
+        width: 30,
+        height: 30,
+        borderRadius: 8,
+        backgroundColor: '#fef2f2',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    // Reason box
+    reasonBox: {
+        backgroundColor: '#f8fafc',
+        borderRadius: 10,
+        padding: 10,
         marginTop: 10,
+        borderWidth: 1,
+        borderColor: '#f1f5f9',
+    },
+    cashierRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginBottom: 4,
+    },
+    cashierText: {
+        fontSize: 11,
+        color: '#64748b',
+        fontWeight: '500',
+    },
+    reasonContentRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 4,
+    },
+    reasonLabel: {
+        fontSize: 12,
+        color: '#0f766e',
+        fontWeight: '700',
+    },
+    reasonText: {
+        flex: 1,
+        fontSize: 12,
+        color: '#334155',
+        lineHeight: 17,
+    },
+
+    // Image preview
+    imageWrapper: {
+        marginTop: 10,
+        borderRadius: 12,
+        overflow: 'hidden',
+        height: 120,
         backgroundColor: '#f1f5f9',
     },
-    pictureHint: {
+    damageImage: {
+        width: '100%',
+        height: '100%',
+    },
+    pictureOverlayBadge: {
         position: 'absolute',
         right: 8,
         bottom: 8,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 8,
-        overflow: 'hidden',
-        color: '#fff',
-        fontSize: 11,
-        fontWeight: '700',
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-    },
-    deleteBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#fef2f2',
-    },
-    reasonLabel: {
-        fontSize: 11,
-        color: '#0f766e',
-        fontWeight: '700',
-        marginTop: 12,
-    },
-    itemActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        marginTop: 12,
-        gap: 8,
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+        backgroundColor: 'rgba(15, 23, 42, 0.7)',
     },
-    statusText: {
-        fontSize: 12,
-        color: '#64748b',
+    pictureHint: {
+        color: '#ffffff',
+        fontSize: 11,
         fontWeight: '600',
     },
+
+    // Fix button
     fixedBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 5,
+        justifyContent: 'center',
+        gap: 6,
+        backgroundColor: '#e6f7f2',
         borderWidth: 1,
-        borderColor: '#99f6e4',
-        borderRadius: 8,
-        paddingHorizontal: 9,
-        paddingVertical: 6,
-        backgroundColor: '#f0fdfa',
+        borderColor: '#a7f3d0',
+        borderRadius: 10,
+        paddingVertical: 9,
+        marginTop: 10,
     },
     fixedBtnText: {
-        fontSize: 12,
+        fontSize: 13,
         color: '#0f766e',
         fontWeight: '700',
     },
-    reasonText: {fontSize: 13, color: '#334155', marginTop: 4, lineHeight: 18},
-    pictureBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 7,
-        borderWidth: 1,
-        borderColor: '#99f6e4',
-        borderRadius: 12,
-        paddingVertical: 10,
-        marginTop: 14,
-        backgroundColor: '#f0fdfa',
-    },
-    pictureBtnText: {fontSize: 13, color: '#0f766e', fontWeight: '700'},
-    selectedImage: {
-        width: '100%',
-        height: 130,
-        borderRadius: 12,
-        marginTop: 10,
-        backgroundColor: '#f1f5f9',
-    },
-    pictureModalBackdrop: {
-        flex: 1,
-        justifyContent: 'center',
-        backgroundColor: 'rgba(15, 23, 42, 0.9)',
-        padding: 16,
-    },
-    pictureModalBox: {
-        width: '100%',
-        height: '80%',
-        borderRadius: 18,
-        overflow: 'hidden',
-        backgroundColor: '#0f172a',
-    },
-    pictureModalHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-    },
-    pictureModalTitle: {
-        color: '#fff',
-        fontSize: 16,
-        fontWeight: '800',
-    },
-    pictureCloseBtn: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(255,255,255,0.15)',
-    },
-    fullDamageImage: {
-        flex: 1,
-        width: '100%',
-    },
+
+    // Modals
     modalBackdrop: {
         flex: 1,
         backgroundColor: 'rgba(15, 23, 42, 0.45)',
@@ -962,49 +1230,102 @@ const styles = StyleSheet.create({
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         padding: 18,
-        paddingBottom: 28,
+        paddingBottom: Platform.OS === 'ios' ? 32 : 20,
+        maxHeight: '90%',
     },
     modalHeader: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+        marginBottom: 12,
     },
-    modalTitle: {fontSize: 18, fontWeight: '800', color: '#0f172a'},
-    inputWrap: {marginTop: 12},
-    label: {fontSize: 12, color: '#64748b', marginBottom: 6, fontWeight: '600'},
+    modalTitle: {
+        fontSize: 18,
+        fontWeight: '800',
+        color: '#0f172a',
+    },
+    modalCloseBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: '#f1f5f9',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    inputWrap: {
+        marginTop: 10,
+    },
+    label: {
+        fontSize: 12,
+        color: '#64748b',
+        marginBottom: 4,
+        fontWeight: '600',
+    },
     pickerWrap: {
         borderWidth: 1,
         borderColor: '#e2e8f0',
-        borderRadius: 16,
+        borderRadius: 12,
         backgroundColor: '#f8fafc',
         overflow: 'hidden',
     },
-    picker: {color: '#0f172a'},
+    picker: {
+        color: '#0f172a',
+    },
     input: {
         borderWidth: 1,
         borderColor: '#e2e8f0',
-        borderRadius: 16,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        marginTop: 12,
-        color: '#0f172a',
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
         backgroundColor: '#f8fafc',
+        color: '#0f172a',
+        fontSize: 14,
+        marginTop: 6,
     },
     textArea: {
-        minHeight: 96,
+        minHeight: 70,
         textAlignVertical: 'top',
     },
+    pictureBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        borderWidth: 1,
+        borderColor: '#a7f3d0',
+        borderRadius: 12,
+        paddingVertical: 10,
+        marginTop: 12,
+        backgroundColor: '#e6f7f2',
+    },
+    pictureBtnText: {
+        fontSize: 13,
+        color: '#0f766e',
+        fontWeight: '700',
+    },
+    selectedImage: {
+        width: '100%',
+        height: 110,
+        borderRadius: 10,
+        marginTop: 8,
+    },
     saveBtn: {
-        marginTop: 14,
-        borderRadius: 16,
+        backgroundColor: '#0f766e',
+        borderRadius: 12,
         paddingVertical: 13,
         alignItems: 'center',
-        backgroundColor: '#0f766e',
+        marginTop: 14,
     },
-    saveBtnText: {color: '#ffffff', fontWeight: '800', fontSize: 14},
+    saveBtnText: {
+        color: '#ffffff',
+        fontWeight: '700',
+        fontSize: 14,
+    },
+
+    // Success Modal
     successModalBackdrop: {
         flex: 1,
-        backgroundColor: 'rgba(15, 23, 42, 0.4)',
+        backgroundColor: 'rgba(15, 23, 42, 0.45)',
         justifyContent: 'center',
         alignItems: 'center',
         padding: 24,
@@ -1012,79 +1333,113 @@ const styles = StyleSheet.create({
     successModalBox: {
         width: '100%',
         backgroundColor: '#ffffff',
-        borderRadius: 24,
-        padding: 24,
+        borderRadius: 20,
+        padding: 20,
         alignItems: 'center',
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 24,
-        shadowOffset: {width: 0, height: 4},
-        elevation: 6,
+    },
+    successIconWrap: {
+        marginBottom: 10,
     },
     successModalTitle: {
         fontSize: 18,
         fontWeight: '800',
-        color: '#0f766e',
-        marginBottom: 12,
+        color: '#0f172a',
     },
     successModalText: {
         fontSize: 14,
-        color: '#334155',
+        color: '#64748b',
         textAlign: 'center',
-        marginBottom: 20,
+        marginTop: 8,
         lineHeight: 20,
     },
     successModalButton: {
         backgroundColor: '#0f766e',
-        borderRadius: 16,
-        paddingVertical: 12,
-        paddingHorizontal: 28,
+        borderRadius: 12,
+        paddingVertical: 11,
+        paddingHorizontal: 32,
+        marginTop: 16,
     },
     successModalButtonText: {
         color: '#ffffff',
-        fontWeight: '800',
+        fontWeight: '700',
         fontSize: 14,
     },
+
+    // Delete Modal
     deleteModalBox: {
         width: '100%',
         backgroundColor: '#ffffff',
-        borderRadius: 24,
-        padding: 24,
+        borderRadius: 20,
+        padding: 20,
         alignItems: 'center',
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 24,
-        shadowOffset: {width: 0, height: 4},
-        elevation: 6,
+    },
+    deleteIconWrap: {
+        marginBottom: 10,
     },
     deleteModalActions: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
+        gap: 12,
+        marginTop: 16,
         width: '100%',
-        marginTop: 20,
     },
     deleteModalButton: {
         flex: 1,
-        borderRadius: 16,
-        paddingVertical: 12,
+        borderRadius: 12,
+        paddingVertical: 11,
         alignItems: 'center',
     },
     cancelButton: {
-        backgroundColor: '#e2e8f0',
-        marginRight: 10,
-    },
-    confirmButton: {
-        backgroundColor: '#dc2626',
+        backgroundColor: '#f1f5f9',
     },
     cancelButtonText: {
-        color: '#0f172a',
-        fontWeight: '800',
-        fontSize: 14,
+        color: '#64748b',
+        fontWeight: '700',
+    },
+    confirmButton: {
+        backgroundColor: '#ef4444',
     },
     confirmButtonText: {
         color: '#ffffff',
-        fontWeight: '800',
-        fontSize: 14,
+        fontWeight: '700',
+    },
+
+    // Picture Preview Modal
+    pictureModalBackdrop: {
+        flex: 1,
+        justifyContent: 'center',
+        backgroundColor: 'rgba(15, 23, 42, 0.92)',
+        padding: 16,
+    },
+    pictureModalBox: {
+        width: '100%',
+        height: '80%',
+        borderRadius: 20,
+        overflow: 'hidden',
+        backgroundColor: '#0f172a',
+    },
+    pictureModalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+    },
+    pictureModalTitle: {
+        color: '#ffffff',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    pictureCloseBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.15)',
+    },
+    fullDamageImage: {
+        flex: 1,
+        width: '100%',
     },
 });
 

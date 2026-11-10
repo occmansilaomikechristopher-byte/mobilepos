@@ -1,25 +1,32 @@
 import React, {useState, useEffect} from 'react';
-import {useTheme, ProgressBar} from 'react-native-paper';
+import {ProgressBar} from 'react-native-paper';
 import LinearGradient from 'react-native-linear-gradient';
 import {
     Image,
+    ImageBackground,
     View,
     StyleSheet,
     StatusBar,
     Platform,
     Alert,
+    TouchableOpacity,
+    ScrollView,
+    Dimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import {initDatabase} from '../utils/databaseService';
 import {HomeScreenNavigationProp} from '../AppNavigator';
-import {ButtonComponent, TextComponent} from '../components';
-import {VERSIONS, PRIMARY_COLOR, SECONDARY_COLOR} from '../utils/constant';
-import {check, request, PERMISSIONS, RESULTS} from 'react-native-permissions';
+import {TextComponent} from '../components';
+import {VERSIONS} from '../utils/constant';
+import {check, PERMISSIONS, RESULTS} from 'react-native-permissions';
 import {useFocusEffect} from '@react-navigation/native';
 
 interface HomeScreenProps {
     navigation: HomeScreenNavigationProp;
 }
+
+const {height: screenHeight} = Dimensions.get('window');
 
 // Role-based landing: 8 = Cashier → POS, 9 = Secretary → portal chooser, 10 = Owner → Owner Dashboard, else → Dashboard
 const landingForRole = (userType: string | number) => {
@@ -57,7 +64,6 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
                 await initDatabase();
             } catch (error) {
                 console.error('Error during initialization:', error);
-                // Handle error appropriately
             }
         };
 
@@ -113,7 +119,6 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
                 writeStorageResult = await check(
                     PERMISSIONS.ANDROID.WRITE_EXTERNAL_STORAGE,
                 );
-                // New permissions are not available on older Android
                 readImagesResult = RESULTS.UNAVAILABLE;
                 readVideoResult = RESULTS.UNAVAILABLE;
                 readAudioResult = RESULTS.UNAVAILABLE;
@@ -127,7 +132,6 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
             // Check if all required permissions are granted based on Android version
             let allPermissionsGranted = audioResult === RESULTS.GRANTED;
 
-            // Add storage permission checks based on Android version
             if (isAndroid13OrHigher) {
                 allPermissionsGranted =
                     allPermissionsGranted &&
@@ -144,7 +148,6 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
             setPermissionCheckComplete(true);
 
             if (!allPermissionsGranted) {
-                // Show alert about missing permissions before navigating
                 const missingPermissions = [];
 
                 if (audioResult !== RESULTS.GRANTED) {
@@ -203,15 +206,13 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
 
     const onProgressComplete = async () => {
         try {
-            // This function is now only called when progress is complete
-            // and permission check is already done
             const userType = String(await AsyncStorage.getItem('userType'));
 
             if (userType && userType !== 'null') {
                 navigation.navigate(landingForRole(userType));
             } else {
                 setLoading(false);
-                setProgress(0); // Reset progress for next time
+                setProgress(0);
             }
         } catch (error) {
             console.error('Error in onProgressComplete:', error);
@@ -225,28 +226,31 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
 
     if (loading) {
         return (
-            <View style={styles.container}>
+            <View style={styles.loadingContainer}>
                 <StatusBar
                     barStyle="light-content"
-                    backgroundColor={SECONDARY_COLOR}
+                    backgroundColor="#005953"
                 />
                 <LinearGradient
-                    colors={['#fff', PRIMARY_COLOR]}
+                    colors={['#005953', '#0f766e', '#14b8a6']}
                     start={{x: 0, y: 0}}
-                    end={{x: 0, y: 0.9}}
-                    style={styles.header}>
-                    <View style={styles.logoWrapper}>
+                    end={{x: 0, y: 1}}
+                    style={styles.loadingHeader}>
+                    <View style={styles.loadingLogoWrapper}>
                         <Image
-                            style={styles.logo}
+                            style={styles.loadingLogo}
                             source={require('../assets/images/logo.jpg')}
                         />
                     </View>
-                    <TextComponent style={[styles.text, {marginTop: 10}]}>
+                    <TextComponent style={styles.loadingBrand}>
+                        GV Glass App
+                    </TextComponent>
+                    <TextComponent style={styles.loadingText}>
                         Progress: {Math.round(progress * 100)}%
                     </TextComponent>
                     <ProgressBar
                         progress={progress}
-                        color={'#fff'}
+                        color={'#34d399'}
                         style={styles.progressBar}
                     />
                 </LinearGradient>
@@ -256,43 +260,117 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
 
     return (
         <View style={styles.container}>
-            <StatusBar barStyle="light-content" backgroundColor="#f3f6ff" />
-            <LinearGradient
-                colors={[SECONDARY_COLOR, PRIMARY_COLOR]}
-                start={{x: 0, y: 0}}
-                end={{x: 0, y: 0.9}}
-                style={styles.header}>
-                <View style={styles.logoWrapper}>
-                    <Image
-                        style={styles.logo}
-                        source={require('../assets/images/logo.jpg')}
-                    />
-                </View>
-            </LinearGradient>
-            <View style={styles.separator} />
-            <View style={styles.footer}>
-                <TextComponent variant="titleLarge">
-                    Welcome to Glass App
-                </TextComponent>
-                <TextComponent style={{marginTop: 10}} variant="bodyMedium">
-                    GV Aluminum and Glass Supply is a trusted provider of
-                    high-quality aluminum and glass products for residential and
-                    commercial projects. The company offers customized
-                    solutions, reliable craftsmanship, and excellent customer
-                    service to meet client needs. Committed to quality and
-                    customer satisfaction, GV Aluminum and Glass Supply delivers
-                    durable, affordable, and professionally installed products.
-                </TextComponent>
+            <StatusBar
+                barStyle="dark-content"
+                backgroundColor="transparent"
+                translucent={true}
+            />
+            <ImageBackground
+                source={require('../assets/images/welcome_bg_clean.png')}
+                style={styles.bgImage}
+                resizeMode="cover">
+                <ScrollView
+                    contentContainerStyle={styles.scrollContent}
+                    showsVerticalScrollIndicator={false}
+                    bounces={false}>
+                    {/* Header spacer to leave room for the top luxury villa + logo artwork */}
+                    <View style={styles.headerSpacer} />
 
-                <View style={styles.stylesFooterAction}>
-                    <ButtonComponent label="Login" onPress={handleLoginPress} />
-                </View>
-                <View style={{marginBottom: 20}}>
-                    <TextComponent style={{textAlign: 'center'}}>
-                        {VERSIONS}
-                    </TextComponent>
-                </View>
-            </View>
+                    {/* Content Section */}
+                    <View style={styles.contentSection}>
+                        <TextComponent style={styles.welcomeText}>
+                            Welcome to
+                        </TextComponent>
+                        <TextComponent style={styles.brandTitle}>
+                            GV Glass App
+                        </TextComponent>
+                        <View style={styles.goldLine} />
+
+                        <TextComponent style={styles.subText}>
+                            Your trusted partner for premium aluminum and glass solutions.
+                        </TextComponent>
+
+                        {/* Feature Cards Row */}
+                        <View style={styles.cardsRow}>
+                            <View style={styles.card}>
+                                <Image
+                                    source={require('../assets/images/icon_aluminum.png')}
+                                    style={styles.cardIcon}
+                                    resizeMode="contain"
+                                />
+                                <TextComponent style={styles.cardTitle}>
+                                    Aluminum Works
+                                </TextComponent>
+                                <TextComponent style={styles.cardSub}>
+                                    Custom fabrication
+                                </TextComponent>
+                            </View>
+
+                            <View style={styles.card}>
+                                <Image
+                                    source={require('../assets/images/icon_glass.png')}
+                                    style={styles.cardIcon}
+                                    resizeMode="contain"
+                                />
+                                <TextComponent style={styles.cardTitle}>
+                                    Glass Works
+                                </TextComponent>
+                                <TextComponent style={styles.cardSub}>
+                                    Premium glass solutions
+                                </TextComponent>
+                            </View>
+                        </View>
+
+                        {/* Trust / Get Started Strip */}
+                        <View style={styles.trustStrip}>
+                            <View style={styles.shieldWrap}>
+                                <MaterialCommunityIcons
+                                    name="shield-check"
+                                    size={24}
+                                    color="#0f766e"
+                                />
+                            </View>
+                            <View style={styles.trustDivider} />
+                            <View style={{flex: 1}}>
+                                <TextComponent style={styles.trustTitle}>
+                                    Get started with us
+                                </TextComponent>
+                                <TextComponent style={styles.trustSub}>
+                                    Access your account to manage your business transactions.
+                                </TextComponent>
+                            </View>
+                        </View>
+
+                        {/* Action Button: Login to Continue */}
+                        <TouchableOpacity
+                            style={styles.loginBtn}
+                            onPress={handleLoginPress}
+                            activeOpacity={0.85}>
+                            <TextComponent style={styles.loginBtnText}>
+                                Login to Continue
+                            </TextComponent>
+                            <MaterialCommunityIcons
+                                name="arrow-right"
+                                size={20}
+                                color="#ffffff"
+                                style={styles.arrowIcon}
+                            />
+                        </TouchableOpacity>
+
+                        {/* Version */}
+                        <View style={styles.versionWrap}>
+                            <View style={styles.versionLine} />
+                            <TextComponent style={styles.versionText}>
+                                {VERSIONS}
+                            </TextComponent>
+                            <View style={styles.versionLine} />
+                        </View>
+
+                        {/* Bottom clearance for wave artwork & Android navigation */}
+                        <View style={styles.bottomSpacer} />
+                    </View>
+                </ScrollView>
+            </ImageBackground>
         </View>
     );
 };
@@ -300,52 +378,212 @@ const MainScreen: React.FC<HomeScreenProps> = ({navigation}) => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+        backgroundColor: '#f6f7f9',
     },
-    header: {
+    bgImage: {
+        flex: 1,
+        width: '100%',
+        height: '100%',
+    },
+    scrollContent: {
+        flexGrow: 1,
+        justifyContent: 'space-between',
+    },
+    headerSpacer: {
+        height: Math.max(250, screenHeight * 0.33),
+    },
+    contentSection: {
+        paddingHorizontal: 22,
+        paddingTop: 4,
+    },
+    welcomeText: {
+        fontSize: 24,
+        fontWeight: '800',
+        color: '#0f172a',
+        letterSpacing: 0.2,
+    },
+    brandTitle: {
+        fontSize: 28,
+        fontWeight: '900',
+        color: '#0f766e',
+        marginTop: 2,
+        letterSpacing: 0.3,
+    },
+    goldLine: {
+        width: 44,
+        height: 3.5,
+        backgroundColor: '#d97706',
+        borderRadius: 2,
+        marginTop: 6,
+        marginBottom: 8,
+    },
+    subText: {
+        fontSize: 13.5,
+        color: '#475569',
+        lineHeight: 19,
+        fontWeight: '500',
+    },
+    cardsRow: {
+        flexDirection: 'row',
+        gap: 12,
+        marginTop: 14,
+    },
+    card: {
+        flex: 1,
+        backgroundColor: '#ffffff',
+        borderRadius: 18,
+        paddingVertical: 12,
+        paddingHorizontal: 8,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#d1fae5',
+        shadowColor: '#0f172a',
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+        shadowOffset: {width: 0, height: 3},
+        elevation: 2,
+    },
+    cardIcon: {
+        width: 50,
+        height: 42,
+        marginBottom: 6,
+    },
+    cardTitle: {
+        fontSize: 13,
+        fontWeight: '800',
+        color: '#0f172a',
+        textAlign: 'center',
+    },
+    cardSub: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: '#0f766e',
+        textAlign: 'center',
+        marginTop: 2,
+    },
+    trustStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 14,
+        paddingHorizontal: 2,
+    },
+    shieldWrap: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#f0fdfa',
+        borderWidth: 1.5,
+        borderColor: '#0f766e',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    trustDivider: {
+        width: 1.5,
+        height: 28,
+        backgroundColor: '#0f766e',
+        opacity: 0.45,
+        marginHorizontal: 12,
+    },
+    trustTitle: {
+        fontSize: 13.5,
+        fontWeight: '800',
+        color: '#0f172a',
+    },
+    trustSub: {
+        fontSize: 11.5,
+        color: '#475569',
+        lineHeight: 15,
+        marginTop: 1,
+    },
+    loginBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#005953',
+        height: 52,
+        borderRadius: 26,
+        marginTop: 18,
+        shadowColor: '#005953',
+        shadowOpacity: 0.3,
+        shadowRadius: 10,
+        shadowOffset: {width: 0, height: 5},
+        elevation: 4,
+    },
+    loginBtnText: {
+        color: '#ffffff',
+        fontSize: 16,
+        fontWeight: '800',
+        letterSpacing: 0.3,
+    },
+    arrowIcon: {
+        marginLeft: 8,
+    },
+    versionWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 12,
+        marginBottom: 6,
+    },
+    versionLine: {
+        width: 32,
+        height: 1,
+        backgroundColor: '#cbd5e1',
+    },
+    versionText: {
+        fontSize: 11.5,
+        color: '#64748b',
+        fontWeight: '600',
+        marginHorizontal: 8,
+    },
+    bottomSpacer: {
+        height: 38,
+    },
+
+    // Loading State Styles
+    loadingContainer: {
+        flex: 1,
+    },
+    loadingHeader: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
     },
-    separator: {
-        height: 30,
-        borderWidth: 3,
-        borderTopRightRadius: 20,
-        borderTopLeftRadius: 20,
-        marginTop: -30,
-        minHeight: 30,
+    loadingLogoWrapper: {
         backgroundColor: '#ffffff',
-        borderColor: 'transparent',
+        height: 140,
+        width: 140,
+        borderRadius: 70,
+        justifyContent: 'center',
+        alignItems: 'center',
+        shadowColor: '#000000',
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+        elevation: 6,
     },
-    footer: {
-        backgroundColor: '#fff',
-        height: '45%',
-        paddingHorizontal: 20,
-    },
-    logo: {
+    loadingLogo: {
         width: 80,
         height: 80,
     },
-    stylesFooterAction: {
-        flex: 1,
-        justifyContent: 'center',
+    loadingBrand: {
+        fontSize: 20,
+        fontWeight: '800',
+        color: '#ffffff',
+        marginTop: 16,
+        letterSpacing: 0.5,
+    },
+    loadingText: {
+        fontSize: 12,
+        marginTop: 10,
+        marginBottom: 10,
+        color: '#e2e8f0',
+        fontWeight: '600',
     },
     progressBar: {
         width: 200,
-        height: 4,
+        height: 6,
+        borderRadius: 3,
         zIndex: 999,
-    },
-    text: {
-        fontSize: 12,
-        marginBottom: 10,
-        color: '#fff',
-    },
-    logoWrapper: {
-        backgroundColor: '#fff',
-        height: 150,
-        width: 150,
-        borderRadius: 150 / 2,
-        justifyContent: 'center',
-        alignItems: 'center',
     },
 });
 
