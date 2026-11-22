@@ -6,9 +6,11 @@ import {
     Modal,
     TouchableOpacity,
     ActivityIndicator,
-    FlatList,
     Image,
+    Platform,
+    ScrollView,
 } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {Picker} from '@react-native-picker/picker';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -21,11 +23,13 @@ const ReportDetailScreen = ({navigation, route}) => {
     const {title = 'Report', reportId = ''} = route.params || {};
     const [loading, setLoading] = useState(false);
     const [branches, setBranches] = useState<any[]>([]);
+    const [users, setUsers] = useState<any[]>([]);
     const [error, setError] = useState('');
     const [fromDate, setFromDate] = useState<Date | null>(null);
     const [toDate, setToDate] = useState<Date | null>(null);
     const [datePicker, setDatePicker] = useState<'from' | 'to' | null>(null);
     const [selectedBranchId, setSelectedBranchId] = useState('all');
+    const [selectedUserId, setSelectedUserId] = useState('all');
     const [selectedDamageImage, setSelectedDamageImage] = useState<string | null>(null);
     const [expandedBranchId, setExpandedBranchId] = useState<number | null>(null);
     const [branchSales, setBranchSales] = useState<Record<string, any[]>>({});
@@ -89,6 +93,7 @@ const ReportDetailScreen = ({navigation, route}) => {
         reportType,
         fromOverride: Date | null = fromDate,
         toOverride: Date | null = toDate,
+        userOverride: string = selectedUserId,
     ) => {
         setLoading(true);
         setError('');
@@ -123,8 +128,11 @@ const ReportDetailScreen = ({navigation, route}) => {
         }
 
         try {
+            const userParam = ['sales', 'collections'].includes(reportType) && userOverride !== 'all'
+                ? `&user_id=${encodeURIComponent(userOverride)}`
+                : '';
             const dateQuery = ['sales', 'collections'].includes(reportType)
-                ? `&from=${encodeURIComponent(formatDateParam(fromOverride))}&to=${encodeURIComponent(formatDateParam(toOverride))}`
+                ? `&from=${encodeURIComponent(formatDateParam(fromOverride))}&to=${encodeURIComponent(formatDateParam(toOverride))}${userParam}`
                 : '';
             const response = await axiosConfig.get(`?action=${action}${dateQuery}`);
             // Some PHP deployments wrap JSON responses in a single-item array.
@@ -133,6 +141,9 @@ const ReportDetailScreen = ({navigation, route}) => {
                 ? response.data[0]
                 : response.data;
             if (data?.success) {
+                if (Array.isArray(data.users) && data.users.length > 0) {
+                    setUsers(data.users);
+                }
                 if (isAggregateOnly) {
                     const aggregateItem = {
                         id: 'all',
@@ -177,22 +188,43 @@ const ReportDetailScreen = ({navigation, route}) => {
         }
         setBranchSales({});
         setExpandedBranchId(null);
-        loadReportBranches(reportId);
+        loadReportBranches(reportId, fromDate, toDate, selectedUserId);
     };
 
     const clearDateRange = () => {
         setFromDate(null);
         setToDate(null);
+        setSelectedUserId('all');
+        setSelectedBranchId('all');
         setError('');
         setBranchSales({});
         setExpandedBranchId(null);
         // The cleared values are passed explicitly because state updates are asynchronous.
-        loadReportBranches(reportId, null, null);
+        loadReportBranches(reportId, null, null, 'all');
     };
 
     const visibleBranches = selectedBranchId === 'all'
         ? branches
         : branches.filter(branch => String(branch.id) === selectedBranchId);
+
+    const availableUsers = React.useMemo(() => {
+        if (users.length > 0) return users;
+        const list: {id: string; name: string}[] = [];
+        const seen = new Set<string>();
+        Object.values(branchSales).forEach(sales => {
+            if (Array.isArray(sales)) {
+                sales.forEach(s => {
+                    const name = s.cashier_name;
+                    const id = String(s.cashier_id || name || '');
+                    if (name && id && !seen.has(id)) {
+                        seen.add(id);
+                        list.push({id, name});
+                    }
+                });
+            }
+        });
+        return list;
+    }, [users, branchSales]);
 
     const toggleSalesBranch = async branch => {
         const branchId = Number(branch.id);
@@ -210,6 +242,7 @@ const ReportDetailScreen = ({navigation, route}) => {
                 branchId,
                 formatDateParam(fromDate),
                 formatDateParam(toDate),
+                selectedUserId !== 'all' ? Number(selectedUserId) : undefined,
             );
             setBranchSales(previous => ({...previous, [branchId]: sales}));
         } catch (err) {
@@ -460,7 +493,10 @@ const ReportDetailScreen = ({navigation, route}) => {
         if (reportId === 'sales' || reportId === 'collections') {
             const branchId = Number(item.id);
             const isExpanded = expandedBranchId === branchId;
-            const transactions = branchSales[String(branchId)] || [];
+            const rawTransactions = branchSales[String(branchId)] || [];
+            const transactions = selectedUserId === 'all'
+                ? rawTransactions
+                : rawTransactions.filter(t => !t.cashier_id || String(t.cashier_id) === selectedUserId);
             const isCollectionsBranch = reportId === 'collections';
 
             return (
@@ -507,48 +543,63 @@ const ReportDetailScreen = ({navigation, route}) => {
                             <MaterialCommunityIcons
                                 name={isExpanded ? 'chevron-up' : 'chevron-down'}
                                 size={20}
-                                color="#0f766e"
+                                color="#01544c"
                             />
                         </View>
                     </TouchableOpacity>
                     {isExpanded && (
                         <View style={styles.salesTransactions}>
                             {salesLoadingBranchId === branchId ? (
-                                <ActivityIndicator size="small" color="#0f766e" />
+                                <ActivityIndicator size="small" color="#01544c" />
                             ) : transactions.length > 0 ? (
-                                transactions.map(transaction => (
-                                    <View key={transaction.id} style={styles.transactionRow}>
-                                        <View style={styles.transactionInfo}>
-                                            <TextComponent style={styles.transactionInvoice}>
-                                                {transaction.invoice_no || 'Sale'}
-                                            </TextComponent>
-                                            <TextComponent style={styles.transactionDate}>
-                                                {formatTransactionDate(transaction.created_at)}
-                                            </TextComponent>
-                                            {isCollectionsBranch && (
-                                                <TextComponent
-                                                    style={[
-                                                        styles.transactionStatus,
-                                                        transaction.collection_status === 'Approved'
-                                                            ? styles.approvedTransactionStatus
-                                                            : styles.pendingTransactionStatus,
-                                                    ]}>
-                                                    {transaction.collection_status || 'Pending'}
+                                transactions.map(transaction => {
+                                    const cashierName = transaction.cashier_name || (transaction.cashier_id ? `User #${transaction.cashier_id}` : 'Admin');
+                                    return (
+                                        <View key={transaction.id} style={styles.transactionRow}>
+                                            <View style={styles.transactionInfo}>
+                                                <View style={styles.transactionTopLine}>
+                                                    <TextComponent style={styles.transactionInvoice}>
+                                                        {transaction.invoice_no || 'Sale'}
+                                                    </TextComponent>
+                                                    <View style={styles.transactionUserPill}>
+                                                        <MaterialCommunityIcons
+                                                            name="account"
+                                                            size={12}
+                                                            color="#01544c"
+                                                        />
+                                                        <TextComponent style={styles.transactionUserText}>
+                                                            {cashierName}
+                                                        </TextComponent>
+                                                    </View>
+                                                </View>
+                                                <TextComponent style={styles.transactionDate}>
+                                                    {formatTransactionDate(transaction.created_at)}
                                                 </TextComponent>
-                                            )}
+                                                {isCollectionsBranch && (
+                                                    <TextComponent
+                                                        style={[
+                                                            styles.transactionStatus,
+                                                            transaction.collection_status === 'Approved'
+                                                                ? styles.approvedTransactionStatus
+                                                                : styles.pendingTransactionStatus,
+                                                        ]}>
+                                                        {transaction.collection_status || 'Pending'}
+                                                    </TextComponent>
+                                                )}
+                                            </View>
+                                            <TextComponent style={styles.transactionTotal}>
+                                                ₱{Number(
+                                                    isCollectionsBranch
+                                                        ? transaction.payment || 0
+                                                        : transaction.total || 0,
+                                                ).toLocaleString('en-PH', {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                })}
+                                            </TextComponent>
                                         </View>
-                                        <TextComponent style={styles.transactionTotal}>
-                                            ₱{Number(
-                                                isCollectionsBranch
-                                                    ? transaction.payment || 0
-                                                    : transaction.total || 0,
-                                            ).toLocaleString('en-PH', {
-                                                minimumFractionDigits: 2,
-                                                maximumFractionDigits: 2,
-                                            })}
-                                        </TextComponent>
-                                    </View>
-                                ))
+                                    );
+                                })
                             ) : (
                                 <TextComponent style={styles.noTransactionsText}>
                                     No {isCollectionsBranch ? 'collection' : 'sales'} transactions for this date range.
@@ -610,31 +661,38 @@ const ReportDetailScreen = ({navigation, route}) => {
 
     return (
         <View style={styles.root}>
-            <StatusBar barStyle="light-content" backgroundColor="#0f766e" />
-            <View style={styles.header}>
+            <StatusBar barStyle="light-content" backgroundColor="#01544c" />
+            <LinearGradient
+                colors={['#01544c', '#01433d']}
+                start={{x: 0, y: 0}}
+                end={{x: 1, y: 1}}
+                style={styles.header}>
                 <TouchableOpacity
                     onPress={() => navigation.goBack()}
                     style={styles.backButton}>
                     <MaterialCommunityIcons
                         name="arrow-left"
-                        size={20}
+                        size={22}
                         color="#fff"
                     />
                 </TouchableOpacity>
-                <TextComponent style={styles.headerTitle}>
-                    {title}
-                </TextComponent>
-            </View>
+                <View style={styles.headerTextWrap}>
+                    <TextComponent style={styles.headerTitle}>
+                        {title}
+                    </TextComponent>
+                    <TextComponent style={styles.headerSubtitle}>
+                        {getReportSubtitle()}
+                    </TextComponent>
+                </View>
+            </LinearGradient>
 
-            <View style={styles.content}>
-                <TextComponent style={styles.sectionTitle}>
-                    {title}
-                </TextComponent>
+            <ScrollView
+                style={styles.contentScroll}
+                contentContainerStyle={styles.contentScrollContainer}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled">
                 {['sales', 'collections', 'inventory', 'attendance', 'payable', 'payroll', 'quotations', 'damage'].includes(reportId) ? (
                     <>
-                        <TextComponent style={styles.sectionSubtitle}>
-                            {getReportSubtitle()}
-                        </TextComponent>
                         {['sales', 'collections'].includes(reportId) && (
                             <View style={styles.dateFilterCard}>
                                 <TextComponent style={styles.dateFilterTitle}>
@@ -655,6 +713,60 @@ const ReportDetailScreen = ({navigation, route}) => {
                                         ))}
                                     </Picker>
                                 </View>
+
+                                {availableUsers.length > 0 && (
+                                    <>
+                                        <TextComponent style={styles.dateFilterTitle}>
+                                            Filter by User / Cashier
+                                        </TextComponent>
+                                        <ScrollView
+                                            horizontal
+                                            showsHorizontalScrollIndicator={false}
+                                            style={styles.userChipsScroll}
+                                            contentContainerStyle={styles.userChipsContainer}>
+                                            <TouchableOpacity
+                                                style={[
+                                                    styles.userChip,
+                                                    selectedUserId === 'all' && styles.userChipActive,
+                                                ]}
+                                                onPress={() => setSelectedUserId('all')}>
+                                                <TextComponent
+                                                    style={[
+                                                        styles.userChipText,
+                                                        selectedUserId === 'all' && styles.userChipTextActive,
+                                                    ]}>
+                                                    All Users
+                                                </TextComponent>
+                                            </TouchableOpacity>
+                                            {availableUsers.map(user => {
+                                                const isSelected = selectedUserId === String(user.id);
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={String(user.id)}
+                                                        style={[
+                                                            styles.userChip,
+                                                            isSelected && styles.userChipActive,
+                                                        ]}
+                                                        onPress={() => setSelectedUserId(isSelected ? 'all' : String(user.id))}>
+                                                        <MaterialCommunityIcons
+                                                            name="account"
+                                                            size={13}
+                                                            color={isSelected ? '#ffffff' : '#01544c'}
+                                                        />
+                                                        <TextComponent
+                                                            style={[
+                                                                styles.userChipText,
+                                                                isSelected && styles.userChipTextActive,
+                                                            ]}>
+                                                            {user.name}
+                                                        </TextComponent>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </ScrollView>
+                                    </>
+                                )}
+
                                 <TextComponent style={styles.dateFilterTitle}>
                                     {reportId === 'sales' ? 'Sales date range' : 'Collections date range'}
                                 </TextComponent>
@@ -710,7 +822,7 @@ const ReportDetailScreen = ({navigation, route}) => {
                         )}
                         {loading ? (
                             <View style={styles.loaderContainer}>
-                                <ActivityIndicator size="large" color="#0f766e" />
+                                <ActivityIndicator size="large" color="#01544c" />
                             </View>
                         ) : error ? (
                             <View style={styles.bodyCard}>
@@ -718,42 +830,43 @@ const ReportDetailScreen = ({navigation, route}) => {
                                     {error}
                                 </TextComponent>
                             </View>
-                        ) : (
-                            <FlatList
-                                data={visibleBranches}
-                                keyExtractor={item => item.id.toString()}
-                                renderItem={renderBranchItem}
-                                ListEmptyComponent={
-                                    <View style={styles.bodyCard}>
-                                        <TextComponent style={styles.bodyText}>
-                                            No branch data available.
-                                        </TextComponent>
+                        ) : visibleBranches.length > 0 ? (
+                            <View style={styles.branchesList}>
+                                {visibleBranches.map(item => (
+                                    <View key={item.id.toString()}>
+                                        {renderBranchItem({item})}
                                     </View>
-                                }
-                                contentContainerStyle={
-                                    visibleBranches.length === 0 && styles.emptyList
-                                }
-                            />
+                                ))}
+                            </View>
+                        ) : (
+                            <View style={styles.bodyCard}>
+                                <TextComponent style={styles.bodyText}>
+                                    No branch data available.
+                                </TextComponent>
+                            </View>
                         )}
                     </>
                 ) : (
-                    <>
-                        <TextComponent style={styles.sectionSubtitle}>
-                            Detailed owner report details will appear here for the
-                            selected report.
+                    <View style={styles.bodyCard}>
+                        <TextComponent style={styles.bodyText}>
+                            Report ID: {reportId}
                         </TextComponent>
-                        <View style={styles.bodyCard}>
-                            <TextComponent style={styles.bodyText}>
-                                Report ID: {reportId}
-                            </TextComponent>
-                            <TextComponent style={styles.bodyText}>
-                                This screen is now reachable from the owner report
-                                dashboard.
-                            </TextComponent>
-                        </View>
-                    </>
+                        <TextComponent style={styles.bodyText}>
+                            This screen is now reachable from the owner report
+                            dashboard.
+                        </TextComponent>
+                    </View>
                 )}
-            </View>
+
+                <View style={styles.reportFooter}>
+                    <TextComponent style={styles.reportFooterText}>
+                        GV Aluminum & Glass Works
+                    </TextComponent>
+                    <TextComponent style={styles.reportFooterVersion}>
+                        v1.0.0
+                    </TextComponent>
+                </View>
+            </ScrollView>
             <Modal
                 visible={Boolean(selectedDamageImage)}
                 transparent
@@ -786,30 +899,63 @@ const styles = StyleSheet.create({
         backgroundColor: '#f8fafc',
     },
     header: {
-        backgroundColor: '#0f766e',
-        paddingTop: 48,
-        paddingBottom: 18,
+        paddingTop: Platform.OS === 'ios' ? 52 : 36,
+        paddingBottom: 16,
         paddingHorizontal: 16,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
+        elevation: 4,
+        shadowColor: '#000',
+        shadowOffset: {width: 0, height: 2},
+        shadowOpacity: 0.15,
+        shadowRadius: 4,
     },
     backButton: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: 'rgba(255,255,255,0.15)',
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(255,255,255,0.18)',
         justifyContent: 'center',
         alignItems: 'center',
     },
-    headerTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#fff',
-    },
-    content: {
+    headerTextWrap: {
         flex: 1,
+    },
+    headerTitle: {
+        fontSize: 19,
+        fontWeight: '700',
+        color: '#ffffff',
+    },
+    headerSubtitle: {
+        fontSize: 12,
+        color: 'rgba(255,255,255,0.8)',
+        marginTop: 2,
+    },
+    contentScroll: {
+        flex: 1,
+    },
+    contentScrollContainer: {
         padding: 16,
+        paddingBottom: 60,
+    },
+    branchesList: {
+        width: '100%',
+    },
+    reportFooter: {
+        alignItems: 'center',
+        paddingVertical: 24,
+        marginTop: 10,
+    },
+    reportFooterText: {
+        fontSize: 12,
+        color: '#94a3b8',
+        fontWeight: '600',
+    },
+    reportFooterVersion: {
+        fontSize: 11,
+        color: '#cbd5e1',
+        marginTop: 2,
     },
     sectionTitle: {
         fontSize: 18,
@@ -829,6 +975,38 @@ const styles = StyleSheet.create({
         marginBottom: 14,
         borderWidth: 1,
         borderColor: '#e2e8f0',
+    },
+    userChipsScroll: {
+        marginBottom: 12,
+    },
+    userChipsContainer: {
+        flexDirection: 'row',
+        gap: 8,
+        paddingVertical: 2,
+    },
+    userChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 20,
+        backgroundColor: '#f1f5f9',
+        borderWidth: 1,
+        borderColor: '#cbd5e1',
+        gap: 5,
+    },
+    userChipActive: {
+        backgroundColor: '#01544c',
+        borderColor: '#01544c',
+    },
+    userChipText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#334155',
+    },
+    userChipTextActive: {
+        color: '#ffffff',
+        fontWeight: '700',
     },
     dateFilterTitle: {
         fontSize: 13,
@@ -871,7 +1049,7 @@ const styles = StyleSheet.create({
     dateFieldValue: {
         fontSize: 13,
         fontWeight: '600',
-        color: '#0f766e',
+        color: '#01544c',
     },
     dateActionRow: {
         flexDirection: 'row',
@@ -884,7 +1062,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         minHeight: 38,
         borderRadius: 8,
-        backgroundColor: '#0f766e',
+        backgroundColor: '#01544c',
     },
     applyDateText: {
         color: '#ffffff',
@@ -986,10 +1164,41 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#1e293b',
     },
+    transactionTopLine: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        flexWrap: 'wrap',
+    },
+    transactionUserPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#e6f5f3',
+        paddingHorizontal: 6,
+        paddingVertical: 1,
+        borderRadius: 8,
+        gap: 3,
+    },
+    transactionUserText: {
+        fontSize: 10,
+        fontWeight: '700',
+        color: '#01544c',
+    },
     transactionDate: {
         marginTop: 3,
         fontSize: 11,
         color: '#64748b',
+    },
+    transactionCashierRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginTop: 3,
+    },
+    transactionCashier: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: '#01544c',
     },
     transactionStatus: {
         marginTop: 3,
@@ -1001,7 +1210,7 @@ const styles = StyleSheet.create({
     transactionTotal: {
         fontSize: 13,
         fontWeight: '800',
-        color: '#0f766e',
+        color: '#01544c',
     },
     noTransactionsText: {
         paddingTop: 12,
@@ -1048,7 +1257,7 @@ const styles = StyleSheet.create({
         fontSize: 12,
         lineHeight: 17,
         fontWeight: '700',
-        color: '#0f766e',
+        color: '#01544c',
         textAlign: 'right',
     },
     damageImageSection: {
@@ -1075,7 +1284,7 @@ const styles = StyleSheet.create({
     damageImageHint: {
         fontSize: 11,
         fontWeight: '700',
-        color: '#0f766e',
+        color: '#01544c',
         marginTop: 2,
         marginBottom: 8,
     },
@@ -1170,7 +1379,7 @@ const styles = StyleSheet.create({
         minWidth: 48,
         fontSize: 14,
         fontWeight: '700',
-        color: '#0f766e',
+        color: '#01544c',
         textAlign: 'right',
     },
     noProductsText: {
@@ -1195,12 +1404,12 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         textAlign: 'right',
     },
-    approvedCollectionMetric: {color: '#0f766e'},
+    approvedCollectionMetric: {color: '#01544c'},
     pendingCollectionMetric: {color: '#64748b'},
     branchSales: {
         fontSize: 15,
         fontWeight: '700',
-        color: '#0f766e',
+        color: '#01544c',
     },
     emptyList: {
         flex: 1,

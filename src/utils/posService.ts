@@ -129,6 +129,8 @@ export interface PosSale {
     change_due: string;
     collection_status?: 'Pending' | 'Approved';
     created_at: string;
+    cashier_id?: number;
+    cashier_name?: string;
 }
 
 export interface PosSaleItem {
@@ -143,11 +145,13 @@ export const fetchPosSales = async (
     branchId: number,
     from?: string,
     to?: string,
+    cashierId?: number,
 ): Promise<PosSale[]> => {
     const res = await axiosConfig.post('?action=mobile-pos-sales', {
         branch_id: branchId,
         from: from || '',
         to: to || '',
+        cashier_id: cashierId || 0,
     });
     return res.data?.sales || [];
 };
