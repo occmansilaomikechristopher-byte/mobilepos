@@ -19,10 +19,15 @@ import {TextComponent, MainContainer, DateRangePicker} from '../components/';
 import useGlobalStore from '../store/globalState';
 import {HomeScreenNavigationProp} from '../AppNavigator';
 import {PRIMARY_COLOR, ERROR_COLOR} from '../utils/constant';
-import {isBiometricDatFile} from '../utils/biometricFile';
+import {
+    isBiometricUploadFile,
+    isExcelBiometricFile,
+} from '../utils/biometricFile';
+import * as XLSX from 'xlsx';
 import {
     normalizeBiometricCode,
     parseBiometricData,
+    parseZKTecoRows,
 } from '../utils/biometricParser';
 
 dayjs.extend(isSameOrAfter);
@@ -86,8 +91,7 @@ const App = ({navigation}: Props) => {
         try {
             const res = await DocumentPicker.pick({
                 type: [
-                    DocumentPicker.types.plainText,
-                    'application/octet-stream',
+                    DocumentPicker.types.allFiles,
                 ],
                 allowMultiSelection: false,
             });
@@ -97,34 +101,111 @@ const App = ({navigation}: Props) => {
             }
 
             const fileName = pickedFile.name || '';
-            if (!isBiometricDatFile(fileName)) {
+            if (!isBiometricUploadFile(fileName)) {
                 setFile(null);
                 setRawData(null);
-                Alert.alert('Error', 'Only biometric .dat files are supported.');
+                Alert.alert(
+                    'Error',
+                    'Only .dat, .xlsx, .xls, or .csv biometric files are supported.',
+                );
                 return;
             }
 
             const filePath = pickedFile.uri;
             setFile(fileName);
             const base64Data = await RNFS.readFile(filePath, 'base64');
-            const base64String = `data:text/plain;base64,${base64Data}`;
-            setRawData(base64String);
 
             let fileContent = '';
-            try {
-                fileContent = await RNFS.readFile(filePath, 'utf8');
-            } catch (encodingError) {
-                // Fallback: try reading as base64 and converting to ASCII
-                try {
-                    const base64Content = await RNFS.readFile(filePath, 'base64');
-                    fileContent = base64ToASCII(base64Content);
-                } catch (fallbackError) {
-                    Alert.alert('Error', 'Unable to read file with supported encoding');
-                    throw fallbackError;
+            let parsedData = [];
+            if (isExcelBiometricFile(fileName)) {
+                const workbook = XLSX.read(base64Data, {
+                    type: 'base64',
+                    cellDates: true,
+                });
+                const logsSheetName =
+                    workbook.SheetNames.find(name =>
+                        name.toLowerCase().includes('log'),
+                    ) || workbook.SheetNames[0];
+
+                const sheetToRows = (sheetName: string): string[][] => {
+                    const worksheet = workbook.Sheets[sheetName];
+                    const rawRows: any[][] = XLSX.utils.sheet_to_json(worksheet, {
+                        header: 1,
+                        raw: true,
+                        defval: '',
+                    });
+                    return rawRows
+                        .filter(
+                            row =>
+                                Array.isArray(row) &&
+                                row.some(c => String(c ?? '').trim() !== ''),
+                        )
+                        .map(row =>
+                            row.map((cell, idx) => {
+                                if (
+                                    idx === 1 &&
+                                    cell instanceof Date &&
+                                    !Number.isNaN(cell.getTime())
+                                ) {
+                                    return dayjs(cell).format(
+                                        'YYYY-MM-DD HH:mm:ss',
+                                    );
+                                }
+                                if (
+                                    idx === 1 &&
+                                    typeof cell === 'number' &&
+                                    cell > 25000
+                                ) {
+                                    const parsed = XLSX.SSF.parse_date_code(cell);
+                                    if (parsed) {
+                                        const pad = (n: number) =>
+                                            String(n).padStart(2, '0');
+                                        return `${parsed.y}-${pad(parsed.m)}-${pad(parsed.d)} ${pad(parsed.H)}:${pad(parsed.M)}:${pad(parsed.S)}`;
+                                    }
+                                }
+                                return String(cell ?? '').trim();
+                            }),
+                        );
+                };
+
+                const targetRows = sheetToRows(logsSheetName);
+                fileContent = targetRows.map(r => r.join('\t')).join('\n');
+                parsedData = parseBiometricData(fileContent);
+
+                // If ZKTeco Attendance Logs is on another sheet, scan all sheets
+                if (parsedData.length === 0) {
+                    for (const sheetName of workbook.SheetNames) {
+                        const rows = sheetToRows(sheetName);
+                        const zkt = parseZKTecoRows(rows);
+                        if (zkt.length > 0) {
+                            parsedData = zkt;
+                            fileContent = zkt
+                                .map(e => `${e.id}\t${e.dateTime}\t${e.attendanceType}`)
+                                .join('\n');
+                            break;
+                        }
+                    }
                 }
+
+                const normalizedBase64 = global.btoa
+                    ? global.btoa(unescape(encodeURIComponent(fileContent)))
+                    : base64Data;
+                setRawData(`data:text/plain;base64,${normalizedBase64}`);
+            } else {
+                setRawData(`data:text/plain;base64,${base64Data}`);
+                try {
+                    fileContent = await RNFS.readFile(filePath, 'utf8');
+                } catch (encodingError) {
+                    // Fallback: try reading as base64 and converting to ASCII
+                    try {
+                        fileContent = base64ToASCII(base64Data);
+                    } catch (fallbackError) {
+                        Alert.alert('Error', 'Unable to read file with supported encoding');
+                        throw fallbackError;
+                    }
+                }
+                parsedData = parseBiometricData(fileContent);
             }
-            
-            const parsedData = parseBiometricData(fileContent);
 
             if (parsedData.length === 0) {
                 setFile(null);

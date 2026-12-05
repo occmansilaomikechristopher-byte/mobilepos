@@ -608,15 +608,6 @@ const POSOwnerRequisitionTab = () => {
 
                         <View style={styles.actionRow}>
                             <TouchableOpacity
-                                style={styles.actionBtn}
-                                onPress={() =>
-                                    updateStatus(item.id, 'Pending')
-                                }>
-                                <TextComponent style={styles.actionBtnText}>
-                                    Pending
-                                </TextComponent>
-                            </TouchableOpacity>
-                            <TouchableOpacity
                                 style={[styles.actionBtn, styles.approveBtn]}
                                 onPress={() =>
                                     updateStatus(item.id, 'Approved')

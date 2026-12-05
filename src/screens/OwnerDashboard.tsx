@@ -328,6 +328,49 @@ const OwnerDashboard = ({navigation}) => {
                     </LinearGradient>
                 </View>
 
+                {/* Summary Insights Guide */}
+                <View style={[styles.insightsCard, {marginHorizontal: 16, marginBottom: 16}]}>
+                    <View style={styles.insightsHeader}>
+                        <MaterialCommunityIcons name="lightbulb-on-outline" size={18} color="#01544c" />
+                        <TextComponent style={styles.insightsTitle}>Dashboard Summary Guide</TextComponent>
+                    </View>
+                    <View style={styles.insightRow}>
+                        <View style={[styles.insightIconWrap, {backgroundColor: '#dcfce7'}]}>
+                            <MaterialCommunityIcons name="chart-bar" size={16} color="#01544c" />
+                        </View>
+                        <View style={styles.insightTextWrap}>
+                            <TextComponent style={styles.insightItemTitle}>Total Sales</TextComponent>
+                            <TextComponent style={styles.insightItemDesc}>
+                                Combined gross sales from all POS transactions across all branches.
+                            </TextComponent>
+                        </View>
+                    </View>
+                    <View style={styles.insightDivider} />
+                    <View style={styles.insightRow}>
+                        <View style={[styles.insightIconWrap, {backgroundColor: '#ede9fe'}]}>
+                            <MaterialCommunityIcons name="wallet" size={16} color="#7c3aed" />
+                        </View>
+                        <View style={styles.insightTextWrap}>
+                            <TextComponent style={styles.insightItemTitle}>Total Collections</TextComponent>
+                            <TextComponent style={styles.insightItemDesc}>
+                                Total approved payments collected from POS sales across all branches.
+                            </TextComponent>
+                        </View>
+                    </View>
+                    <View style={styles.insightDivider} />
+                    <View style={styles.insightRow}>
+                        <View style={[styles.insightIconWrap, {backgroundColor: '#e0f2fe'}]}>
+                            <MaterialCommunityIcons name="cube-outline" size={16} color="#0284c7" />
+                        </View>
+                        <View style={styles.insightTextWrap}>
+                            <TextComponent style={styles.insightItemTitle}>Total Products</TextComponent>
+                            <TextComponent style={styles.insightItemDesc}>
+                                Total active products currently tracked in inventory across all branches.
+                            </TextComponent>
+                        </View>
+                    </View>
+                </View>
+
                 {/* ── REPORTS SECTION ────────────────────────────────────── */}
                 <View style={styles.reportsContainer}>
 
@@ -747,6 +790,67 @@ const styles = StyleSheet.create({
         position: 'absolute',
         right: 12,
         bottom: 4,
+    },
+
+    // Summary Insights Guide
+    insightsCard: {
+        backgroundColor: '#ffffff',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 16,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
+        borderTopWidth: 3,
+        borderTopColor: '#01544c',
+        shadowColor: '#000',
+        shadowOffset: {width: 0, height: 1},
+        shadowOpacity: 0.04,
+        shadowRadius: 4,
+        elevation: 2,
+    },
+    insightsHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 12,
+    },
+    insightsTitle: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: '#0f172a',
+    },
+    insightRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        paddingVertical: 6,
+    },
+    insightIconWrap: {
+        width: 30,
+        height: 30,
+        borderRadius: 8,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginTop: 2,
+    },
+    insightTextWrap: {
+        flex: 1,
+    },
+    insightItemTitle: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#1e293b',
+        marginBottom: 2,
+    },
+    insightItemDesc: {
+        fontSize: 11,
+        color: '#64748b',
+        lineHeight: 16,
+    },
+    insightDivider: {
+        height: 1,
+        backgroundColor: '#f1f5f9',
+        marginVertical: 4,
     },
 
     // Logout

@@ -18,4 +18,37 @@ describe('shared biometric parser', () => {
             'EMP-001',
         );
     });
+
+    it('parses ZKTeco Attendance Logs Excel/CSV export format', () => {
+        const zktSample = [
+            'Attendance Logs,,,,',
+            'Date,,2026-12-01 ~ 2026-12-01,,',
+            'ID,,1.0,Name,kenneth de jesus',
+            '1.0,,,,',
+            'Tue,,,,',
+            '"17:37\n17:41\n17:50",,,,',
+            'ID,,2.0,Name,ariel caharian',
+            '1.0,,,,',
+            'Tue,,,,',
+            ',,,,',
+        ].join('\n');
+
+        const rows = parseBiometricData(zktSample);
+        expect(rows).toHaveLength(3);
+        expect(rows[0]).toEqual({
+            id: '1',
+            dateTime: '2026-12-01 17:37:00',
+            attendanceType: '0',
+        });
+        expect(rows[1]).toEqual({
+            id: '1',
+            dateTime: '2026-12-01 17:41:00',
+            attendanceType: '1',
+        });
+        expect(rows[2]).toEqual({
+            id: '1',
+            dateTime: '2026-12-01 17:50:00',
+            attendanceType: '1',
+        });
+    });
 });
