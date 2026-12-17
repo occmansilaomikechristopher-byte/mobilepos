@@ -590,7 +590,11 @@ const ReportDetailScreen = ({navigation, route}) => {
                                             <TextComponent style={styles.transactionTotal}>
                                                 ₱{Number(
                                                     isCollectionsBranch
-                                                        ? transaction.payment || 0
+                                                        ? Math.max(
+                                                              0,
+                                                              Number(transaction.payment || 0) -
+                                                                  Number(transaction.change_due || 0),
+                                                          )
                                                         : transaction.total || 0,
                                                 ).toLocaleString('en-PH', {
                                                     minimumFractionDigits: 2,

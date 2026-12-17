@@ -49,15 +49,18 @@ const POSCollectionsTab = () => {
         }, [load]),
     );
 
+    const getActualCollection = sale =>
+        Math.max(0, Number(sale?.payment || 0) - Number(sale?.change_due || 0));
+
     const totalSales = sales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
     const totalCollected = sales.reduce(
-        (sum, sale) => sum + Number(sale.payment || 0),
+        (sum, sale) => sum + getActualCollection(sale),
         0,
     );
 
     const renderItem = ({item}) => {
         const total = Number(item.total || 0);
-        const collected = Number(item.payment || 0);
+        const collected = getActualCollection(item);
         const approved = String(item.collection_status || '').trim().toLowerCase() === 'approved';
 
         return (
